@@ -92,6 +92,55 @@ describe('Authorization PreHandler', () => {
     validator.close()
   })
 
+  test('should require authorization for routes that only share a public-route prefix', async (t: TestContext) => {
+    const config = createTestAuthConfig()
+    const validator = new TokenValidator(config, app)
+    const preHandler = createAuthPreHandler(config, validator)
+
+    app.addHook('preHandler', preHandler)
+
+    const lookalikePaths = [
+      '/oauth/authorize-admin',
+      '/oauth/authorize/private',
+      '/oauth/callback/private',
+      '/oauth/register-anything',
+      '/mcp/.well-known-evil'
+    ]
+    for (const path of lookalikePaths) {
+      app.get(path, async () => ({ success: true }))
+    }
+
+    await app.ready()
+
+    for (const path of lookalikePaths) {
+      const response = await app.inject({ method: 'GET', url: path })
+      t.assert.strictEqual(response.statusCode, 401, path)
+    }
+
+    validator.close()
+  })
+
+  test('should ignore the query string when matching exact public routes', async (t: TestContext) => {
+    const config = createTestAuthConfig()
+    const validator = new TokenValidator(config, app)
+    const preHandler = createAuthPreHandler(config, validator)
+
+    app.addHook('preHandler', preHandler)
+    app.get('/oauth/callback', async () => ({ success: true }))
+
+    await app.ready()
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/oauth/callback?code=test&state=test'
+    })
+
+    t.assert.strictEqual(response.statusCode, 200)
+    t.assert.deepStrictEqual(response.json(), { success: true })
+
+    validator.close()
+  })
+
   test('should return 401 when no Authorization header', async (t: TestContext) => {
     const config = createTestAuthConfig()
     const validator = new TokenValidator(config, app)

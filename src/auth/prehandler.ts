@@ -5,6 +5,23 @@ import { getResourceMetadataUrl } from './resource-metadata.ts'
 
 export const BEARER_SCHEME = /^bearer +(.*)$/i
 
+const PUBLIC_OAUTH_PATHS = new Set([
+  '/oauth/authorize',
+  '/oauth/callback',
+  '/oauth/register'
+])
+
+export function getRequestPathname (request: FastifyRequest): string {
+  const queryStart = request.url.indexOf('?')
+  return queryStart === -1 ? request.url : request.url.slice(0, queryStart)
+}
+
+function isWellKnownPath (pathname: string): boolean {
+  return pathname.startsWith('/.well-known/') ||
+    pathname === '/mcp/.well-known' ||
+    pathname.startsWith('/mcp/.well-known/')
+}
+
 export function createAuthPreHandler (
   config: AuthorizationConfig,
   tokenValidator: TokenValidator
@@ -15,13 +32,16 @@ export function createAuthPreHandler (
       return
     }
 
-    // Skip authorization for well-known endpoints
-    if (request.url.startsWith('/.well-known/') || request.url.startsWith('/mcp/.well-known')) {
+    const pathname = getRequestPathname(request)
+
+    // Skip authorization for well-known endpoints at a path-segment boundary.
+    if (isWellKnownPath(pathname)) {
       return
     }
 
-    // Skip authorization for OAuth flow endpoints (authorize initiates, callback receives code, register is pre-auth)
-    if (request.url.startsWith('/oauth/authorize') || request.url.startsWith('/oauth/callback') || request.url.startsWith('/oauth/register')) {
+    // Skip only the exact OAuth flow endpoints. Prefix matching would also
+    // exempt unrelated application routes such as /oauth/authorize-admin.
+    if (PUBLIC_OAUTH_PATHS.has(pathname)) {
       return
     }
 
