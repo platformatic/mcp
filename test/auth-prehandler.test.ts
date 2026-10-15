@@ -1,7 +1,7 @@
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import type { TestContext } from 'node:test'
 import Fastify from 'fastify'
-import { createAuthPreHandler } from '../src/auth/prehandler.ts'
+import { createAuthPreHandler, isPathExcluded } from '../src/auth/prehandler.ts'
 import { colonScopeHierarchy } from '../src/index.ts'
 import { TokenValidator } from '../src/auth/token-validator.ts'
 import {
@@ -584,5 +584,132 @@ describe('Authorization PreHandler', () => {
       }), 'filesystem')
       t.assert.strictEqual(response.statusCode, 403)
     })
+  })
+
+  describe('excludedPaths', () => {
+    // A validator that would reject if it were ever invoked. If a path is
+    // correctly excluded the validator is never reached (200); if a bypass
+    // still reaches the handler the validator is skipped too (200), so a
+    // regression surfaces as 200 where 401 is expected.
+    function rejectingValidator (): TokenValidator {
+      return {
+        validateToken: async () => ({ valid: false, error: 'token required' })
+      } as unknown as TokenValidator
+    }
+
+    async function setup (excludedPaths: (string | RegExp)[]) {
+      const config = createTestAuthConfig({ excludedPaths })
+      const validator = rejectingValidator()
+      app.addHook('preHandler', createAuthPreHandler(config, validator))
+      app.get('/mcp', async () => ({ handled: true }))
+      await app.ready()
+    }
+
+    test('does not let a query string satisfy an unanchored RegExp', async (t: TestContext) => {
+      await setup([/\/health$/])
+
+      // The CVE: `/mcp?x=/health` must NOT be treated as an excluded path.
+      const bypass = await app.inject({ method: 'GET', url: '/mcp?x=/health' })
+      t.assert.strictEqual(bypass.statusCode, 401)
+
+      const direct = await app.inject({ method: 'GET', url: '/mcp' })
+      t.assert.strictEqual(direct.statusCode, 401)
+    })
+
+    test('a suffix-anchored RegExp still matches the path, not a crafted query', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: [/\/health$/] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/health', async () => ({ ok: true }))
+      app.get('/mcp', async () => ({ ok: true }))
+      await app.ready()
+
+      // Path is exactly `/health` -> excluded.
+      const health = await app.inject({ method: 'GET', url: '/health' })
+      t.assert.strictEqual(health.statusCode, 200)
+
+      // Query on the real path keeps it excluded.
+      const healthQuery = await app.inject({ method: 'GET', url: '/health?foo=1' })
+      t.assert.strictEqual(healthQuery.statusCode, 200)
+
+      // Query cannot smuggle `/health` into a protected path.
+      const mcp = await app.inject({ method: 'GET', url: '/mcp?x=/health' })
+      t.assert.strictEqual(mcp.statusCode, 401)
+    })
+
+    test('a start-anchored RegExp still excludes the intended path', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: [/^\/public\//] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/public/foo', async () => ({ ok: true }))
+      app.get('/mcp', async () => ({ ok: true }))
+      await app.ready()
+
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/public/foo' })).statusCode, 200)
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/mcp' })).statusCode, 401)
+    })
+
+    test('a string entry matches on a segment boundary only', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: ['/health'] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/health', async () => ({ ok: true }))
+      app.get('/health/sub', async () => ({ ok: true }))
+      app.get('/health-check', async () => ({ ok: true }))
+      await app.ready()
+
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health' })).statusCode, 200)
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health/sub' })).statusCode, 200)
+      // A sibling path is not excluded by the `/health` prefix.
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health-check' })).statusCode, 401)
+    })
+
+    test('a string entry with a trailing slash matches the same paths', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: ['/health/'] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/health', async () => ({ ok: true }))
+      app.get('/health/child', async () => ({ ok: true }))
+      app.get('/health-check', async () => ({ ok: true }))
+      await app.ready()
+
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health' })).statusCode, 200)
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health/child' })).statusCode, 200)
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/health-check' })).statusCode, 401)
+    })
+
+    test('a string entry is not satisfied through the query string', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: ['/health'] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/mcp', async () => ({ ok: true }))
+      await app.ready()
+
+      t.assert.strictEqual((await app.inject({ method: 'GET', url: '/mcp?x=/health' })).statusCode, 401)
+    })
+
+    test('a stateful RegExp (g flag) does not carry lastIndex between requests', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: [/\/public\//g] })
+      app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      app.get('/public/foo', async () => ({ ok: true }))
+      await app.ready()
+
+      const first = await app.inject({ method: 'GET', url: '/public/foo' })
+      const second = await app.inject({ method: 'GET', url: '/public/foo' })
+      t.assert.strictEqual(first.statusCode, 200)
+      t.assert.strictEqual(second.statusCode, 200)
+    })
+  })
+})
+
+// Direct unit tests for the isPathExcluded helper.
+describe('isPathExcluded', () => {
+  test('matches only the path, never the query string', (t: TestContext) => {
+    t.assert.strictEqual(isPathExcluded('/mcp?x=/health', [/\/health$/]), false)
+    t.assert.strictEqual(isPathExcluded('/health', [/\/health$/]), true)
+    t.assert.strictEqual(isPathExcluded('/health?x=1', [/\/health$/]), true)
+  })
+
+  test('matches string entries on a segment boundary', (t: TestContext) => {
+    t.assert.strictEqual(isPathExcluded('/health', ['/health']), true)
+    t.assert.strictEqual(isPathExcluded('/health/sub', ['/health']), true)
+    t.assert.strictEqual(isPathExcluded('/health-check', ['/health']), false)
+    t.assert.strictEqual(isPathExcluded('/health', ['/health/']), true)
+    t.assert.strictEqual(isPathExcluded('/health/child', ['/health/']), true)
   })
 })
