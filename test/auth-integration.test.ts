@@ -72,6 +72,58 @@ describe('Authorization Integration Tests', () => {
       t.assert.strictEqual(response.json().error_description, 'redirect_uri is not supported')
     })
 
+    test('should derive the OAuth callback from the configured resource URI', async (t: TestContext) => {
+      restoreMock = setupMockAgent({
+        'https://auth.example.com/.well-known/oauth-authorization-server': {
+          authorization_endpoint: 'https://auth.example.com/oauth/authorize',
+          token_endpoint: 'https://auth.example.com/oauth/token',
+          introspection_endpoint: 'https://auth.example.com/oauth/introspect',
+          registration_endpoint: 'https://auth.example.com/oauth/register'
+        }
+      })
+
+      await app.register(mcpPlugin, {
+        authorization: createTestAuthConfig({
+          resourceUri: 'https://mcp.example.com/tenant/resource',
+          oauth2Client: {
+            clientId: 'test-client',
+            authorizationServer: 'https://auth.example.com'
+          }
+        })
+      })
+      await app.ready()
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/oauth/authorize',
+        headers: { host: 'attacker.example' }
+      })
+
+      t.assert.strictEqual(response.statusCode, 302)
+      const location = new URL(response.headers.location!)
+      t.assert.strictEqual(
+        location.searchParams.get('redirect_uri'),
+        'https://mcp.example.com/oauth/callback'
+      )
+    })
+
+    test('should reject an unsafe configured OAuth callback URL', async (t: TestContext) => {
+      app.register(mcpPlugin, {
+        authorization: createTestAuthConfig({
+          oauth2Client: {
+            clientId: 'test-client',
+            authorizationServer: 'https://auth.example.com',
+            callbackUrl: 'javascript:alert(1)'
+          }
+        })
+      })
+
+      await t.assert.rejects(
+        app.ready(),
+        /oauth2Client.callbackUrl must be an absolute HTTP\(S\) URL/
+      )
+    })
+
     test('should register plugin with authorization disabled', async (t: TestContext) => {
       await app.register(mcpPlugin, {
         serverInfo: { name: 'test-server', version: '1.0.0' },

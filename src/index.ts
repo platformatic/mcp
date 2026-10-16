@@ -18,7 +18,7 @@ import routes from './routes/mcp.ts'
 import wellKnownRoutes from './routes/well-known.ts'
 import { TokenValidator } from './auth/token-validator.ts'
 import { createAuthPreHandler } from './auth/prehandler.ts'
-import oauthClientPlugin from './auth/oauth-client.ts'
+import oauthClientPlugin, { resolveOAuthCallbackUrl } from './auth/oauth-client.ts'
 import authRoutesPlugin from './routes/auth-routes.ts'
 import { quitWithTimeout } from './redis-quit-with-timeout.ts'
 import { createJsonSchemaValidator } from './validation/json-schema-validator.ts'
@@ -211,6 +211,7 @@ const mcpPlugin = fp(async function (app: FastifyInstance, opts: MCPPluginOption
 
   // Initialize authorization components if enabled
   let tokenValidator: TokenValidator | null = null
+  let oauthCallbackUrl: string | undefined
   // Set when only the MCP routes should be protected; attached per route
   let mcpAuthPreHandler: preHandlerHookHandler | undefined
   if (opts.authorization?.enabled) {
@@ -224,9 +225,17 @@ const mcpPlugin = fp(async function (app: FastifyInstance, opts: MCPPluginOption
       app.addHook('preHandler', authPreHandler)
     }
 
-    // Register OAuth client plugin if configured
+    // Register OAuth client plugin if configured. Resolve its callback from
+    // canonical configuration once; request Host and forwarded headers are untrusted.
     if (opts.authorization.oauth2Client) {
-      await app.register(oauthClientPlugin, opts.authorization.oauth2Client)
+      oauthCallbackUrl = resolveOAuthCallbackUrl(
+        opts.authorization.oauth2Client.callbackUrl,
+        opts.authorization.resourceUri
+      )
+      await app.register(oauthClientPlugin, {
+        ...opts.authorization.oauth2Client,
+        callbackUrl: oauthCallbackUrl
+      })
     }
   }
 
@@ -237,8 +246,12 @@ const mcpPlugin = fp(async function (app: FastifyInstance, opts: MCPPluginOption
 
   // Register OAuth client routes if OAuth client is configured
   if (opts.authorization?.enabled && opts.authorization?.oauth2Client) {
+    // Set together with oauth2Client registration above.
+    if (!oauthCallbackUrl) throw new Error('OAuth callback URL was not configured')
+
     await app.register(authRoutesPlugin, {
       sessionStore,
+      callbackUrl: oauthCallbackUrl,
       dcrHooks: opts.authorization.dcrHooks
     })
   }
