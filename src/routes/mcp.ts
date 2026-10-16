@@ -220,15 +220,33 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
    * the Streamable HTTP transport defines 404 as "this session does not exist
    * for you", and a 403 would confirm to an attacker that the ID is live.
    * Runs ahead of anything else that reads the session.
+   *
+   * The check only compares owners when the request actually carries a verified
+   * token. A request with no token has no owner identity to bind against, so an
+   * unbound session (created while authorization was disabled) is left usable.
+   * When the request is authenticated, however, the session must be attributable
+   * to that caller: a session missing either ownership field is a legacy or
+   * injected session and is refused with the same 404 as an owner mismatch, so
+   * an ID alone is never enough to take over a session.
    */
   async function enforceSessionOwner (request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const sessionId = getRequestSessionId(request)
     if (!sessionId) return
 
     const session = await sessionStore.get(sessionId)
-    if (session?.ownerSub === undefined) return
+    // No such session: the route handler answers (creating on initialize, or
+    // 404 for a session that does not exist). Nothing to bind here.
+    if (!session) return
 
-    if (session.ownerSub !== request.tokenPayload?.sub || session.ownerIss !== request.tokenIssuer) {
+    // No verified token means no owner identity to compare, so the unbound
+    // (authorization-disabled) case is unaffected.
+    if (request.tokenPayload?.sub === undefined) return
+
+    // Authenticated request: the session must be bound to this owner. Missing
+    // either ownership field fails closed rather than letting the caller use a
+    // session that cannot be trusted to belong to anyone.
+    if (session.ownerSub === undefined || session.ownerIss === undefined ||
+        session.ownerSub !== request.tokenPayload.sub || session.ownerIss !== request.tokenIssuer) {
       request.log.warn({ sessionId }, 'Rejected MCP request for a session owned by a different user')
       return reply.code(404).type('application/json').send({ error: 'Session not found' })
     }
@@ -287,9 +305,11 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
     }
 
     // Bind the session to whoever created it, so its ID alone is not enough to
-    // act as that user.
+    // act as that user. A session is only considered owned when it has both the
+    // token subject and issuer: a subject is only unique within one issuer, and
+    // `enforceSessionOwner` fails closed on a session missing either field.
     const payload = request.tokenPayload
-    if (payload && typeof payload.sub === 'string') {
+    if (payload && typeof payload.sub === 'string' && typeof request.tokenIssuer === 'string') {
       session.ownerSub = payload.sub
       session.ownerIss = request.tokenIssuer
       session.authorization = buildAuthContext(payload)
