@@ -175,6 +175,40 @@ describe('Resource Templates', () => {
     t.assert.deepStrictEqual(templateNames, ['agent', 'diary'])
   })
 
+  test('registration rejects multiple placeholders in one slash-delimited segment', async (t: TestContext) => {
+    const app = Fastify()
+    t.after(() => app.close())
+    await app.register(mcpPlugin)
+    await app.ready()
+
+    const templates = [
+      'x://{a}{b}{c}{d}{e}{f}{g}{h}Z',
+      'files://{name}{extension}',
+      'files://{name}.{extension}',
+      'files://{name}-{extension}',
+      'files://{name}%2F{extension}',
+      'files://{name}?extension={extension}',
+      'files://{name}/{id}{id}',
+      'files://static/{name}.{extension}/end'
+    ]
+
+    for (const template of templates) {
+      for (const definition of [{ name: 'unsafe', uri: template }, { name: 'unsafe', uriPattern: template }]) {
+        t.assert.throws(() => app.mcpAddResource(definition), {
+          message: 'Resource URI templates must contain at most one placeholder per slash-delimited segment'
+        }, template)
+      }
+    }
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      payload: { jsonrpc: JSONRPC_VERSION, id: 1, method: 'resources/templates/list' } satisfies JSONRPCRequest
+    })
+    const result = (response.json() as JSONRPCResultResponse).result as ListResourceTemplatesResult
+    t.assert.deepStrictEqual(result.resourceTemplates, [])
+  })
+
   describe('resources/read against a template', () => {
     async function read (app: ReturnType<typeof Fastify>, uri: string) {
       const response = await app.inject({
@@ -215,6 +249,31 @@ describe('Resource Templates', () => {
         uri: 'guardrails://support/request/req-123',
         params: { tenant: 'support', id: 'req-123' }
       }])
+    })
+
+    test('supports one placeholder per segment with literal prefixes and suffixes', async (t: TestContext) => {
+      const app = Fastify()
+      t.after(() => app.close())
+      await app.register(mcpPlugin)
+      await app.ready()
+
+      let params: unknown
+      app.mcpAddResource({ name: 'file', uriPattern: 'files://tenant-{tenant}/docs/v1.0-{id}.json' }, async (uri, context) => {
+        params = context.uriParams
+        return { contents: [{ uri, text: 'ok' }] }
+      })
+
+      t.assert.ok((await read(app, 'files://tenant-acme/docs/v1.0-report.json.json')).result)
+      t.assert.deepStrictEqual(params, { tenant: 'acme', id: 'report.json' })
+      for (const uri of [
+        'files://tenant-/docs/v1.0-report.json',
+        'files://tenant-acme/docs/v1.0-.json',
+        'files://tenant-acme/docs/v1x0-report.json',
+        'files://tenant-acme/docs/v1.0-report.json/extra',
+        `files://tenant-${'a'.repeat(10000)}/docs/v1.0-${'a'.repeat(10000)}Z`
+      ]) {
+        t.assert.strictEqual((await read(app, uri)).error?.code, -32002, uri)
+      }
     })
 
     test('percent-decodes extracted params', async (t: TestContext) => {
