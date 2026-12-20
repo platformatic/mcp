@@ -64,7 +64,7 @@
     "ioredis": "^5.0.0",
     "mqemitter": "^7.1.0",
     "mqemitter-redis": "^7.2.1",
-    "safe-stable-stringify": "^2.5.0"
+    "safe-stable-stringify": "^3.0.0"
   },
   "peerDependencies": {
     "@opentelemetry/api": ">=1.0.0",
