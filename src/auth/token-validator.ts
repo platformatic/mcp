@@ -1,6 +1,6 @@
-import buildGetJwks from 'get-jwks'
 import { createVerifier } from 'fast-jwt'
 import type { FastifyInstance } from 'fastify'
+import { JwksClient } from './jwks-client.ts'
 import type { AuthorizationConfig, TokenValidationResult, TokenIntrospectionResponse } from '../types/auth-types.ts'
 
 /**
@@ -31,7 +31,6 @@ export function normalizeIssuer (issuer: string): string {
 }
 
 export class TokenValidator {
-  private getJwks?: any
   private jwtVerifier?: any
   private config: AuthorizationConfig
   private fastify: FastifyInstance
@@ -49,26 +48,10 @@ export class TokenValidator {
     this.allowedIssuers = buildAllowedIssuers(config.authorizationServers)
 
     if (config.tokenValidation.jwksUri) {
-      // Extract domain from JWKS URI
-      const jwksUrl = new URL(config.tokenValidation.jwksUri)
-      const domain = `${jwksUrl.protocol}//${jwksUrl.host}`
-
-      this.getJwks = buildGetJwks({
-        max: 50,
-        ttl: 600000, // 10 minutes
-        jwksPath: jwksUrl.pathname
-      })
+      const jwks = new JwksClient(config.tokenValidation.jwksUri)
 
       this.jwtVerifier = createVerifier({
-        key: async (obj: { header?: { kid?: string; alg?: string } } = {}) => {
-          const header = obj.header || {}
-          const publicKey = await this.getJwks!.getPublicKey({
-            kid: header.kid,
-            alg: header.alg,
-            domain,
-          })
-          return publicKey
-        },
+        key: async (obj: { header?: { kid?: string; alg?: string } } = {}) => jwks.getPublicKey(obj.header ?? {}),
 
         algorithms: ['RS256', 'ES256'],
         // Only tokens minted by our own authorization servers, bound to a subject
@@ -268,10 +251,7 @@ export class TokenValidator {
   }
 
   close (): void {
-    // Cleanup if needed
-    if (this.getJwks) {
-      // get-jwks doesn't expose a close method, but the cache will be garbage collected
-    }
+    // Nothing to release: the JWKS cache is garbage collected with the validator
   }
 }
 
