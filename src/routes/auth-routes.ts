@@ -26,6 +26,7 @@ export interface TokenRefreshBody {
 
 export interface AuthRoutesOptions {
   sessionStore: SessionStore
+  callbackUrl: string
   /** DCR hooks for custom request/response processing */
   dcrHooks?: DCRHooks
 }
@@ -101,7 +102,7 @@ const LogoutResponse = Type.Object({
 })
 
 const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: FastifyInstance, opts) => {
-  const { sessionStore } = opts
+  const { sessionStore, callbackUrl } = opts
 
   // Initiate OAuth authorization flow
   fastify.get('/oauth/authorize', {
@@ -121,10 +122,7 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
         })
       }
 
-      // Build the callback URL for this server (required for OIDC compliance)
-      const callbackUrl = `${request.protocol}://${request.host}/oauth/callback`
-
-      // Create authorization request with PKCE and redirect_uri
+      // Create authorization request with PKCE and the configured canonical redirect_uri
       const authRequest = await fastify.oauthClient.createAuthorizationRequest({
         ...(resource && { resource }),
         redirect_uri: callbackUrl

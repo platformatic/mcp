@@ -157,6 +157,8 @@ export type AuthorizationConfig =
       clientSecret?: string
       authorizationServer: string
       resourceUri?: string
+      /** Canonical OAuth callback URL. Defaults to /oauth/callback on resourceUri's origin. */
+      callbackUrl?: string
       scopes?: string[]
       dynamicRegistration?: boolean
       /**
