@@ -233,6 +233,36 @@ describe('Resource Templates', () => {
       t.assert.deepStrictEqual(params, { name: 'hello world' })
     })
 
+    test('rejects decoded path separators and dot segments', async (t: TestContext) => {
+      const app = Fastify()
+      t.after(() => app.close())
+      await app.register(mcpPlugin)
+      await app.ready()
+
+      let calls = 0
+      app.mcpAddResource({ name: 'file', uriPattern: 'file:///docs/{name}' }, async (uri) => {
+        calls++
+        return { contents: [{ uri, text: 'ok' }] }
+      })
+
+      for (const uri of [
+        'file:///docs/..%2F..%2Fetc%2Fpasswd',
+        'file:///docs/name%5Cfile',
+        'file:///docs/.',
+        'file:///docs/..',
+        'file:///docs/%2e%2e',
+        'file:///docs/..%252F..%252Fetc%252Fpasswd',
+        'file:///docs/name%255Cfile',
+        'file:///docs/%252e%252e',
+        'file:///docs/%25%32%46',
+        'file:///docs/name%ZZ%2Ffile'
+      ]) {
+        const body = await read(app, uri)
+        t.assert.strictEqual(body.error?.code, -32002, uri)
+      }
+      t.assert.strictEqual(calls, 0)
+    })
+
     test('placeholders do not span slashes or match empty segments', async (t: TestContext) => {
       const app = Fastify()
       t.after(() => app.close())
