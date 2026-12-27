@@ -2,7 +2,7 @@ import type { FastifyRequest, FastifyReply, preHandlerHookHandler } from 'fastif
 import type { AuthorizationConfig } from '../types/auth-types.ts'
 import type { SessionStore } from '../stores/session-store.ts'
 import { TokenValidator } from './token-validator.ts'
-import { BEARER_SCHEME, generateWWWAuthenticateHeader, sendInvalidToken } from './prehandler.ts'
+import { BEARER_SCHEME, generateWWWAuthenticateHeader, getRequestPathname, sendInvalidToken } from './prehandler.ts'
 import { hashToken, createAuthorizationContext, createTokenRefreshInfo, shouldAttemptRefresh } from './token-utils.ts'
 
 export interface SessionAuthPreHandlerOptions {
@@ -27,13 +27,15 @@ export function createSessionAuthPreHandler (
       return
     }
 
-    // Skip authorization for well-known endpoints
-    if (request.url.startsWith('/.well-known/')) {
+    const pathname = getRequestPathname(request)
+
+    // Skip authorization for well-known endpoints.
+    if (pathname.startsWith('/.well-known/')) {
       return
     }
 
-    // Skip authorization for the start of the OAuth authorization flow.
-    if (request.url.startsWith('/oauth/authorize')) {
+    // Skip only the exact start of the OAuth authorization flow.
+    if (pathname === '/oauth/authorize') {
       return
     }
 
