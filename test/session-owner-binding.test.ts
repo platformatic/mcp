@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import Fastify from 'fastify'
@@ -14,6 +15,7 @@ interface BuildOptions {
   introspectionEndpoint?: string
   introspectionResponse?: Record<string, unknown>
   protectedRoutes?: 'all' | 'mcp'
+  excludedPaths?: (string | RegExp)[]
 }
 
 async function buildApp (t: TestContext, redis?: Redis, options: BuildOptions = {}) {
@@ -40,6 +42,7 @@ async function buildApp (t: TestContext, redis?: Redis, options: BuildOptions = 
       authorizationServers: options.authorizationServers ?? ['https://auth.example.com'],
       resourceUri: 'https://mcp.example.com',
       protectedRoutes: options.protectedRoutes,
+      excludedPaths: options.excludedPaths,
       tokenValidation: {
         jwksUri: 'https://auth.example.com/.well-known/jwks.json',
         introspectionEndpoint: options.introspectionEndpoint,
@@ -265,6 +268,92 @@ describe('Session owner binding', () => {
     const response = await callWhoami(app, createTestJWT({ sub: 'alice', iat: Math.floor(Date.now() / 1000) + 1 }), sessionId)
     t.assert.strictEqual(response.statusCode, 200)
     t.assert.strictEqual(response.json().result.content[0].text, 'alice')
+  })
+
+  // A session that predates owner binding, or was injected into a shared store,
+  // carries no ownerSub/ownerIss. When authorization is enabled, an unrelated
+  // authenticated caller must not be able to take it over; the ID alone is not
+  // enough. The advisory reproduces this with a targeted Redis probe, so seed
+  // the legacy session directly and exercise all three methods.
+  async function assertLegacySessionRejected (t: TestContext, redis: Redis, sessionId: string, ownerSub?: string) {
+    const app = await buildApp(t, redis)
+
+    const store = new RedisSessionStore({ redis })
+    await store.create({
+      id: sessionId,
+      eventId: 0,
+      createdAt: new Date(),
+      lastActivity: new Date(),
+      // A partially-bound session (subject but no issuer) must also fail closed
+      ...(ownerSub ? { ownerSub } : {})
+    })
+
+    const token = createTestJWT({ sub: 'alice' })
+
+    const post = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'mcp-session-id': sessionId,
+        'mcp-protocol-version': LATEST_PROTOCOL_VERSION
+      },
+      payload: { jsonrpc: JSONRPC_VERSION, id: 2, method: 'ping' }
+    })
+    t.assert.strictEqual(post.statusCode, 404)
+    t.assert.deepStrictEqual(post.json(), { error: 'Session not found' })
+    t.assert.strictEqual(post.headers['mcp-session-id'], undefined)
+
+    const get = await app.inject({
+      method: 'GET',
+      url: `/mcp?mcp-session-id=${sessionId}`,
+      headers: { authorization: `Bearer ${token}`, accept: 'text/event-stream' }
+    })
+    t.assert.strictEqual(get.statusCode, 404)
+
+    const del = await app.inject({
+      method: 'DELETE',
+      url: '/mcp',
+      headers: { authorization: `Bearer ${token}`, 'mcp-session-id': sessionId }
+    })
+    t.assert.strictEqual(del.statusCode, 404)
+  }
+
+  testWithRedis('rejects an authenticated caller for a legacy session with no owner (redis)', async (redis, t: TestContext) => {
+    await assertLegacySessionRejected(t, redis, randomUUID())
+  })
+
+  testWithRedis('rejects an authenticated caller for a session missing the issuer (redis)', async (redis, t: TestContext) => {
+    await assertLegacySessionRejected(t, redis, randomUUID(), 'alice')
+  })
+
+  testWithRedis('rejects a request without a token for an owned session', async (redis, t: TestContext) => {
+    const sessionId = await initialize(await buildApp(t, redis), createTestJWT({ sub: 'alice' }))
+
+    // Same store, but an instance where the /mcp route skips authorization
+    const open = await buildApp(t, redis, { excludedPaths: ['/mcp'] })
+    for (const method of ['POST', 'DELETE'] as const) {
+      const response = await open.inject({
+        method,
+        url: '/mcp',
+        headers: { 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION },
+        ...(method === 'POST' ? { payload: { jsonrpc: JSONRPC_VERSION, id: 2, method: 'ping' } } : {})
+      })
+      t.assert.strictEqual(response.statusCode, 404)
+    }
+  })
+
+  test('rejects a JWT whose subject is not a non-empty string', async (t: TestContext) => {
+    const app = await buildApp(t)
+    for (const sub of [12345, '', null, { id: 'alice' }]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: { authorization: `Bearer ${createTestJWT({ sub: sub as any })}` },
+        payload: { jsonrpc: JSONRPC_VERSION, id: 1, method: 'ping' }
+      })
+      t.assert.strictEqual(response.statusCode, 401, JSON.stringify(sub))
+    }
   })
 
   test('sessions created without authorization are not bound', async (t: TestContext) => {

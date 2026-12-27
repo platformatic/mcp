@@ -220,15 +220,26 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
    * the Streamable HTTP transport defines 404 as "this session does not exist
    * for you", and a 403 would confirm to an attacker that the ID is live.
    * Runs ahead of anything else that reads the session.
+   *
+   * A session without an owner is usable only by a request without a verified
+   * token (authorization disabled, or `/mcp` listed in `excludedPaths`). In every
+   * other combination both ownership fields must be present and match: a session
+   * missing one is a legacy or injected record, and an owned session is never
+   * open to a request that carries no identity.
    */
   async function enforceSessionOwner (request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const sessionId = getRequestSessionId(request)
     if (!sessionId) return
 
     const session = await sessionStore.get(sessionId)
-    if (session?.ownerSub === undefined) return
+    // No such session: the route handler answers
+    if (!session) return
 
-    if (session.ownerSub !== request.tokenPayload?.sub || session.ownerIss !== request.tokenIssuer) {
+    const { ownerSub, ownerIss } = session
+    if (!request.tokenPayload && ownerSub === undefined && ownerIss === undefined) return
+
+    if (ownerSub === undefined || ownerIss === undefined ||
+        ownerSub !== request.tokenPayload?.sub || ownerIss !== request.tokenIssuer) {
       request.log.warn({ sessionId }, 'Rejected MCP request for a session owned by a different user')
       return reply.code(404).type('application/json').send({ error: 'Session not found' })
     }
@@ -287,9 +298,11 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
     }
 
     // Bind the session to whoever created it, so its ID alone is not enough to
-    // act as that user.
+    // act as that user. A session is only considered owned when it has both the
+    // token subject and issuer: a subject is only unique within one issuer, and
+    // `enforceSessionOwner` fails closed on a session missing either field.
     const payload = request.tokenPayload
-    if (payload && typeof payload.sub === 'string') {
+    if (payload && typeof payload.sub === 'string' && typeof request.tokenIssuer === 'string') {
       session.ownerSub = payload.sub
       session.ownerIss = request.tokenIssuer
       session.authorization = buildAuthContext(payload)
