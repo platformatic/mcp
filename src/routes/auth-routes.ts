@@ -1,17 +1,9 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify'
 import fp from 'fastify-plugin'
 import { Type } from '@sinclair/typebox'
-import type { PKCEChallenge } from '../auth/oauth-client.ts'
 import { BEARER_SCHEME } from '../auth/prehandler.ts'
-import type { SessionStore } from '../stores/session-store.ts'
+import type { OAuthStateStore } from '../stores/oauth-state-store.ts'
 import type { DCRHooks, DCRRequest, DCRResponse } from '../types/auth-types.ts'
-
-export interface AuthSession {
-  state: string
-  pkce: PKCEChallenge
-  resourceUri?: string
-  callbackUrl?: string // The redirect_uri used in authorization request (required for OIDC token exchange)
-}
 
 export interface AuthorizationCallbackQuery {
   code?: string
@@ -25,7 +17,7 @@ export interface TokenRefreshBody {
 }
 
 export interface AuthRoutesOptions {
-  sessionStore: SessionStore
+  stateStore: OAuthStateStore
   callbackUrl: string
   /** DCR hooks for custom request/response processing */
   dcrHooks?: DCRHooks
@@ -102,7 +94,7 @@ const LogoutResponse = Type.Object({
 })
 
 const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: FastifyInstance, opts) => {
-  const { sessionStore, callbackUrl } = opts
+  const { stateStore, callbackUrl } = opts
 
   // Initiate OAuth authorization flow
   fastify.get('/oauth/authorize', {
@@ -128,24 +120,12 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
         redirect_uri: callbackUrl
       })
 
-      // Store session data in session store
-      const sessionData: AuthSession = {
+      await stateStore.create({
         state: authRequest.state,
         pkce: authRequest.pkce,
         resourceUri: resource,
         callbackUrl // Store for token exchange (must match)
-      }
-
-      // Create session metadata with auth session data
-      const sessionMetadata = {
-        id: authRequest.state,
-        eventId: 0,
-        createdAt: new Date(),
-        lastActivity: new Date(),
-        authSession: sessionData
-      }
-
-      await sessionStore.create(sessionMetadata)
+      })
 
       // Redirect to authorization server
       return reply.redirect(authRequest.authorizationUrl)
@@ -195,27 +175,22 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
         })
       }
 
-      // Retrieve session data from session store
-      const sessionMetadata = await sessionStore.get(state)
-      if (!sessionMetadata || !sessionMetadata.authSession) {
+      // Each state is single use: taking it also removes it
+      const pending = await stateStore.take(state)
+      if (!pending) {
         return reply.status(400).send({
           error: 'invalid_request',
           error_description: 'Invalid or expired state parameter'
         })
       }
 
-      const sessionData = sessionMetadata.authSession as AuthSession
-
-      // Clean up session data
-      await sessionStore.delete(state)
-
       // Exchange authorization code for tokens (include redirect_uri for OIDC compliance)
       const tokens = await fastify.oauthClient.exchangeCodeForToken(
         code,
-        sessionData.pkce,
-        sessionData.state,
+        pending.pkce,
+        pending.state,
         state,
-        sessionData.callbackUrl
+        pending.callbackUrl
       )
 
       // Never place access tokens in redirect URIs. Keep the legacy JSON

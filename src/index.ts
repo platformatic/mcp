@@ -20,6 +20,7 @@ import { TokenValidator } from './auth/token-validator.ts'
 import { createAuthPreHandler } from './auth/prehandler.ts'
 import oauthClientPlugin, { resolveOAuthCallbackUrl } from './auth/oauth-client.ts'
 import authRoutesPlugin from './routes/auth-routes.ts'
+import { MemoryOAuthStateStore, RedisOAuthStateStore } from './stores/oauth-state-store.ts'
 import { quitWithTimeout } from './redis-quit-with-timeout.ts'
 import { createJsonSchemaValidator } from './validation/json-schema-validator.ts'
 import {
@@ -250,7 +251,7 @@ const mcpPlugin = fp(async function (app: FastifyInstance, opts: MCPPluginOption
     if (!oauthCallbackUrl) throw new Error('OAuth callback URL was not configured')
 
     await app.register(authRoutesPlugin, {
-      sessionStore,
+      stateStore: redis ? new RedisOAuthStateStore({ redis }) : new MemoryOAuthStateStore(),
       callbackUrl: oauthCallbackUrl,
       dcrHooks: opts.authorization.dcrHooks
     })
