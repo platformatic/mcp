@@ -46,9 +46,7 @@ export function createAuthPreHandler (
     }
 
     // Skip authorization for custom excluded paths
-    if (config.excludedPaths?.some(path =>
-      typeof path === 'string' ? request.url.startsWith(path) : path.test(request.url)
-    )) {
+    if (config.excludedPaths && isPathExcluded(request.url, config.excludedPaths)) {
       return
     }
 
@@ -105,6 +103,50 @@ export function createAuthPreHandler (
 
     request.log.debug({ sub: validationResult.payload?.sub }, 'Token validation successful')
   }
+}
+
+/**
+ * The path the router matches for a request target, mirroring find-my-way: an
+ * absolute-form target (`http://host/path`) loses its origin, and the path ends
+ * at the first `?` or `#`.
+ */
+function getRoutedPath (url: string): string {
+  const target = url.startsWith('/') ? url : url.replace(/^https?:\/\/.*?\//, '/')
+  return target.split(/[?#]/, 1)[0]
+}
+
+/**
+ * Decide whether a request URL matches an excluded path and should therefore
+ * skip token validation.
+ *
+ * Only the path the router sees is matched. Anything else in the request target
+ * (query, fragment, origin) is chosen freely by the client, so matching it would
+ * let a pattern such as `/\/health$/` be satisfied while a protected route runs.
+ *
+ * With Fastify's `useSemicolonDelimiter` option the path also ends at the first
+ * `;`. Rather than depend on that option, a path containing `;` must be excluded
+ * under both readings.
+ */
+export function isPathExcluded (url: string, excludedPaths: (string | RegExp)[]): boolean {
+  const path = getRoutedPath(url)
+
+  return matchesExcludedPath(path, excludedPaths) &&
+    (!path.includes(';') || matchesExcludedPath(path.split(';', 1)[0], excludedPaths))
+}
+
+function matchesExcludedPath (path: string, excludedPaths: (string | RegExp)[]): boolean {
+  return excludedPaths.some(entry => {
+    if (typeof entry === 'string') {
+      // Segment boundary; a trailing slash on the pattern is treated the same.
+      const prefix = entry.replace(/\/+$/, '')
+      return path === entry || path === prefix || (prefix !== '' && path.startsWith(prefix + '/'))
+    }
+
+    // Reset lastIndex so stateful regexes (`g`/`y` flags) are tested afresh on
+    // every request instead of carrying match state between requests.
+    entry.lastIndex = 0
+    return entry.test(path)
+  })
 }
 
 /**

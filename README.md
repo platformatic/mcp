@@ -1556,7 +1556,7 @@ app.get('/health', async () => ({ status: 'ok' }))
 | `'mcp'` | Only the `/mcp` routes require a token. |
 
 If you keep the default and only need to open a few paths, list them in
-`excludedPaths` instead. Each entry is a URL prefix string or a `RegExp`:
+`excludedPaths` instead. Each entry is a URL path string or a `RegExp`:
 
 ```typescript
 authorization: {
@@ -1565,6 +1565,17 @@ authorization: {
   excludedPaths: ['/health', /^\/public\//]
 }
 ```
+
+Matching is done against the request path only. The query string, fragment and
+origin of the request target are never considered, so they cannot be used to
+satisfy a pattern.
+
+- String entries are matched on a segment boundary: `'/health'` excludes
+  `/health` and `/health/...`, but not a sibling such as `/health-check`.
+- `RegExp` entries are anchored by you and should be anchored at the start of
+  the path (for example `/^\/public\//`). An unanchored or suffix-anchored
+  pattern such as `/\/health$/` is not exploitable through the query string but
+  is easy to get wrong, so prefer start-anchoring.
 
 `excludedPaths` also applies with `protectedRoutes: 'mcp'`, but there it only
 matters for the `/mcp` routes.
