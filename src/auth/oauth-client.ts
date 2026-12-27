@@ -8,6 +8,7 @@ export interface OAuthClientConfig {
   clientSecret?: string
   authorizationServer: string
   resourceUri?: string
+  callbackUrl?: string
   scopes?: string[]
   dynamicRegistration?: boolean
   /**
@@ -164,12 +165,28 @@ async function discoverOIDCEndpoints (
  * Build the client metadata document we publish when using CIMD (SEP-991).
  * `client_id` must equal the URL the document is served from.
  */
+export function resolveOAuthCallbackUrl (callbackUrl?: string, resourceUri?: string): string {
+  let url: URL
+
+  try {
+    url = callbackUrl === undefined ? new URL('/oauth/callback', resourceUri) : new URL(callbackUrl)
+  } catch {
+    throw new TypeError('oauth2Client.callbackUrl must be an absolute HTTP(S) URL')
+  }
+
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.hash) {
+    throw new TypeError('oauth2Client.callbackUrl must be an absolute HTTP(S) URL without credentials or a fragment')
+  }
+
+  return url.href
+}
+
 export function buildClientIdMetadataDocument (opts: OAuthClientConfig, documentUrl: string): Record<string, unknown> {
   return {
     client_id: documentUrl,
     client_name: 'MCP Server',
     client_uri: opts.resourceUri,
-    redirect_uris: [`${opts.resourceUri}/oauth/callback`],
+    redirect_uris: [resolveOAuthCallbackUrl(opts.callbackUrl, opts.resourceUri)],
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
@@ -389,7 +406,7 @@ const oauthClientPlugin: FastifyPluginAsync<OAuthClientConfig> = async (fastify,
         const defaultMetadata = {
           client_name: 'MCP Server',
           client_uri: opts.resourceUri,
-          redirect_uris: [`${opts.resourceUri}/oauth/callback`],
+          redirect_uris: [resolveOAuthCallbackUrl(opts.callbackUrl, opts.resourceUri)],
           grant_types: ['authorization_code', 'refresh_token'],
           response_types: ['code'],
           token_endpoint_auth_method: 'client_secret_post',

@@ -1655,7 +1655,11 @@ authorization: {
     
     // Application configuration
     scopes: ['read', 'write', 'admin'],
-    
+
+    // Optional canonical callback URL. Defaults to
+    // https://mcp.example.com/oauth/callback from authorization.resourceUri.
+    callbackUrl: 'https://mcp.example.com/oauth/callback',
+
     // Optional: Dynamic client registration
     dynamicRegistration: true
   }
@@ -2080,6 +2084,7 @@ await app.register(import('@fastify/bearer-auth'), {
     - `clientSecret`: OAuth client secret
     - `authorizationServer`: Authorization server URI.
     - `resourceUri`: Resource URI.
+    - `callbackUrl`: Canonical OAuth callback URL. Defaults to `/oauth/callback` on the origin of `authorization.resourceUri`; it is never derived from request headers.
     - `scopes`: Requested OAuth scopes
     - `dynamicRegistration`: Enable dynamic client registration (default: false)
 - `redis`: Redis configuration for horizontal scaling (optional)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import * as assert from 'node:assert'
 import { MockAgent, setGlobalDispatcher, getGlobalDispatcher } from 'undici'
 import Fastify from 'fastify'
-import oauthClientPlugin from '../src/auth/oauth-client.ts'
+import oauthClientPlugin, { resolveOAuthCallbackUrl } from '../src/auth/oauth-client.ts'
 
 const originalDispatcher = getGlobalDispatcher()
 const mockAgent = new MockAgent()
@@ -10,6 +10,21 @@ mockAgent.disableNetConnect()
 setGlobalDispatcher(mockAgent)
 
 test('OAuth Client Plugin', async (t) => {
+  await t.test('should resolve and validate a canonical callback URL', () => {
+    assert.strictEqual(
+      resolveOAuthCallbackUrl(undefined, 'https://mcp.example.com/tenant/resource'),
+      'https://mcp.example.com/oauth/callback'
+    )
+    assert.strictEqual(
+      resolveOAuthCallbackUrl('https://login.example.com/oauth/callback', 'https://mcp.example.com'),
+      'https://login.example.com/oauth/callback'
+    )
+
+    for (const callbackUrl of ['', '/oauth/callback', 'javascript:alert(1)', 'https://user@example.com/oauth/callback', 'https://example.com/oauth/callback#fragment']) {
+      assert.throws(() => resolveOAuthCallbackUrl(callbackUrl, 'https://mcp.example.com'), /oauth2Client.callbackUrl/)
+    }
+  })
+
   await t.test('should register OAuth client plugin successfully', async () => {
     const fastify = Fastify()
     const config = {
@@ -212,7 +227,16 @@ test('OAuth Client Plugin', async (t) => {
     const mockPool = mockAgent.get('https://auth.example.com')
     mockPool.intercept({
       path: '/oauth/register',
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify({
+        client_name: 'MCP Server',
+        client_uri: 'https://mcp.example.com',
+        redirect_uris: ['https://login.example.com/oauth/callback'],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'client_secret_post',
+        scope: 'read'
+      })
     }).reply(200, {
       client_id: 'dynamic-client-id',
       client_secret: 'dynamic-client-secret',
@@ -224,6 +248,7 @@ test('OAuth Client Plugin', async (t) => {
     const config = {
       authorizationServer: 'https://auth.example.com',
       resourceUri: 'https://mcp.example.com',
+      callbackUrl: 'https://login.example.com/oauth/callback',
       dynamicRegistration: true,
       scopes: ['read']
     }
