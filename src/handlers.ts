@@ -282,6 +282,7 @@ async function handleToolsList (request: JSONRPCRequest, dependencies: HandlerDe
 }
 
 const URI_TEMPLATE_REGEX = /\{[^}]+\}/
+const ENCODED_OCTET_REGEX = /%[0-9A-Fa-f]{2}/
 
 function isTemplateUri (uri: string): boolean {
   return URI_TEMPLATE_REGEX.test(uri)
@@ -337,14 +338,26 @@ function matchUriTemplate (template: string, uri: string): Record<string, string
   if (!match) return null
 
   const params: Record<string, string> = {}
-  compiled.names.forEach((name, i) => {
+  for (const [i, name] of compiled.names.entries()) {
     const raw = match[i + 1]
+    let value: string
     try {
-      params[name] = decodeURIComponent(raw)
+      value = decodeURIComponent(raw)
     } catch {
-      params[name] = raw
+      return null
     }
-  })
+
+    if (
+      value === '.' ||
+      value === '..' ||
+      value.includes('/') ||
+      value.includes('\\') ||
+      ENCODED_OCTET_REGEX.test(value)
+    ) {
+      return null
+    }
+    params[name] = value
+  }
   return params
 }
 
