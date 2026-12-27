@@ -92,6 +92,15 @@ export class TokenValidator {
         try {
           const payload = await this.jwtVerifier(token)
 
+          // fast-jwt only checks that `sub` is present. Sessions are bound to it,
+          // so it must be usable as an owner, as for introspection below.
+          if (typeof payload.sub !== 'string' || payload.sub === '') {
+            return {
+              valid: false,
+              error: 'Missing subject claim'
+            }
+          }
+
           // Validate audience if required
           if (this.config.tokenValidation.validateAudience) {
             if (!this.validateAudience(payload)) {

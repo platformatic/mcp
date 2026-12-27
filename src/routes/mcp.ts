@@ -221,32 +221,25 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
    * for you", and a 403 would confirm to an attacker that the ID is live.
    * Runs ahead of anything else that reads the session.
    *
-   * The check only compares owners when the request actually carries a verified
-   * token. A request with no token has no owner identity to bind against, so an
-   * unbound session (created while authorization was disabled) is left usable.
-   * When the request is authenticated, however, the session must be attributable
-   * to that caller: a session missing either ownership field is a legacy or
-   * injected session and is refused with the same 404 as an owner mismatch, so
-   * an ID alone is never enough to take over a session.
+   * A session without an owner is usable only by a request without a verified
+   * token (authorization disabled, or `/mcp` listed in `excludedPaths`). In every
+   * other combination both ownership fields must be present and match: a session
+   * missing one is a legacy or injected record, and an owned session is never
+   * open to a request that carries no identity.
    */
   async function enforceSessionOwner (request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const sessionId = getRequestSessionId(request)
     if (!sessionId) return
 
     const session = await sessionStore.get(sessionId)
-    // No such session: the route handler answers (creating on initialize, or
-    // 404 for a session that does not exist). Nothing to bind here.
+    // No such session: the route handler answers
     if (!session) return
 
-    // No verified token means no owner identity to compare, so the unbound
-    // (authorization-disabled) case is unaffected.
-    if (request.tokenPayload?.sub === undefined) return
+    const { ownerSub, ownerIss } = session
+    if (!request.tokenPayload && ownerSub === undefined && ownerIss === undefined) return
 
-    // Authenticated request: the session must be bound to this owner. Missing
-    // either ownership field fails closed rather than letting the caller use a
-    // session that cannot be trusted to belong to anyone.
-    if (session.ownerSub === undefined || session.ownerIss === undefined ||
-        session.ownerSub !== request.tokenPayload.sub || session.ownerIss !== request.tokenIssuer) {
+    if (ownerSub === undefined || ownerIss === undefined ||
+        ownerSub !== request.tokenPayload?.sub || ownerIss !== request.tokenIssuer) {
       request.log.warn({ sessionId }, 'Rejected MCP request for a session owned by a different user')
       return reply.code(404).type('application/json').send({ error: 'Session not found' })
     }

@@ -15,6 +15,7 @@ interface BuildOptions {
   introspectionEndpoint?: string
   introspectionResponse?: Record<string, unknown>
   protectedRoutes?: 'all' | 'mcp'
+  excludedPaths?: (string | RegExp)[]
 }
 
 async function buildApp (t: TestContext, redis?: Redis, options: BuildOptions = {}) {
@@ -41,6 +42,7 @@ async function buildApp (t: TestContext, redis?: Redis, options: BuildOptions = 
       authorizationServers: options.authorizationServers ?? ['https://auth.example.com'],
       resourceUri: 'https://mcp.example.com',
       protectedRoutes: options.protectedRoutes,
+      excludedPaths: options.excludedPaths,
       tokenValidation: {
         jwksUri: 'https://auth.example.com/.well-known/jwks.json',
         introspectionEndpoint: options.introspectionEndpoint,
@@ -323,6 +325,35 @@ describe('Session owner binding', () => {
 
   testWithRedis('rejects an authenticated caller for a session missing the issuer (redis)', async (redis, t: TestContext) => {
     await assertLegacySessionRejected(t, redis, randomUUID(), 'alice')
+  })
+
+  testWithRedis('rejects a request without a token for an owned session', async (redis, t: TestContext) => {
+    const sessionId = await initialize(await buildApp(t, redis), createTestJWT({ sub: 'alice' }))
+
+    // Same store, but an instance where the /mcp route skips authorization
+    const open = await buildApp(t, redis, { excludedPaths: ['/mcp'] })
+    for (const method of ['POST', 'DELETE'] as const) {
+      const response = await open.inject({
+        method,
+        url: '/mcp',
+        headers: { 'mcp-session-id': sessionId, 'mcp-protocol-version': LATEST_PROTOCOL_VERSION },
+        ...(method === 'POST' ? { payload: { jsonrpc: JSONRPC_VERSION, id: 2, method: 'ping' } } : {})
+      })
+      t.assert.strictEqual(response.statusCode, 404)
+    }
+  })
+
+  test('rejects a JWT whose subject is not a non-empty string', async (t: TestContext) => {
+    const app = await buildApp(t)
+    for (const sub of [12345, '', null, { id: 'alice' }]) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/mcp',
+        headers: { authorization: `Bearer ${createTestJWT({ sub: sub as any })}` },
+        payload: { jsonrpc: JSONRPC_VERSION, id: 1, method: 'ping' }
+      })
+      t.assert.strictEqual(response.statusCode, 401, JSON.stringify(sub))
+    }
   })
 
   test('sessions created without authorization are not bound', async (t: TestContext) => {
