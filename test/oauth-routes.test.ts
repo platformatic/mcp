@@ -4,7 +4,7 @@ import { MockAgent, setGlobalDispatcher, getGlobalDispatcher } from 'undici'
 import Fastify from 'fastify'
 import oauthClientPlugin from '../src/auth/oauth-client.ts'
 import authRoutesPlugin from '../src/routes/auth-routes.ts'
-import { MemorySessionStore } from '../src/stores/memory-session-store.ts'
+import { MemoryOAuthStateStore } from '../src/stores/oauth-state-store.ts'
 
 const originalDispatcher = getGlobalDispatcher()
 const mockAgent = new MockAgent()
@@ -31,8 +31,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -80,7 +80,7 @@ describe('OAuth Routes', () => {
           authorizationServer: 'https://auth.example.com'
         })
         await fastify.register(authRoutesPlugin, {
-          sessionStore: new MemorySessionStore(100),
+          stateStore: new MemoryOAuthStateStore(),
           callbackUrl: TEST_CALLBACK_URL
         })
 
@@ -121,8 +121,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     // First, initiate the flow to get a valid state
     const authResponse = await fastify.inject({
@@ -161,8 +161,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -187,8 +187,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -213,8 +213,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -250,8 +250,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -287,8 +287,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -321,8 +321,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -355,8 +355,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -383,8 +383,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -408,8 +408,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -443,9 +443,9 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
+    const stateStore = new MemoryOAuthStateStore()
     await fastify.register(authRoutesPlugin, {
-      sessionStore,
+      stateStore,
       callbackUrl: TEST_CALLBACK_URL,
       dcrHooks: {
         upstreamEndpoint: 'https://auth.example.com/oauth2/register'
@@ -492,9 +492,9 @@ describe('OAuth Routes', () => {
     let onResponseCalled = false
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
+    const stateStore = new MemoryOAuthStateStore()
     await fastify.register(authRoutesPlugin, {
-      sessionStore,
+      stateStore,
       callbackUrl: TEST_CALLBACK_URL,
       dcrHooks: {
         upstreamEndpoint: 'https://auth.example.com/oauth2/register',
@@ -543,8 +543,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -571,8 +571,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -599,8 +599,8 @@ describe('OAuth Routes', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
@@ -629,13 +629,13 @@ describe('OAuth Routes', () => {
       throw new Error('must not be called')
     }
 
-    const sessionStore = new MemorySessionStore(100)
+    const stateStore = new MemoryOAuthStateStore()
     let sessionCreated = false
-    sessionStore.create = async () => {
+    stateStore.create = async () => {
       sessionCreated = true
     }
 
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -674,25 +674,20 @@ describe('OAuth Routes', () => {
       authorizationServer: 'https://auth.example.com'
     })
 
-    const sessionStore = new MemorySessionStore(100)
-    await sessionStore.create({
-      id: 'stale-state',
-      eventId: 0,
-      createdAt: new Date(),
-      lastActivity: new Date(),
-      authSession: {
-        state: 'stale-state',
-        pkce: {
-          codeVerifier: 'verifier',
-          codeChallenge: 'challenge',
-          codeChallengeMethod: 'S256'
-        },
-        originalUrl: 'https://attacker.example/capture',
-        callbackUrl: 'https://mcp.example.com/oauth/callback'
-      }
-    })
+    const stateStore = new MemoryOAuthStateStore()
+    const stale = {
+      state: 'stale-state',
+      pkce: {
+        codeVerifier: 'verifier',
+        codeChallenge: 'challenge',
+        codeChallengeMethod: 'S256' as const
+      },
+      originalUrl: 'https://attacker.example/capture',
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
+    }
+    await stateStore.create(stale)
 
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -704,7 +699,7 @@ describe('OAuth Routes', () => {
     assert.strictEqual(response.headers['cache-control'], 'no-store')
     assert.strictEqual(response.headers.pragma, 'no-cache')
     assert.strictEqual(response.json().access_token, 'callback-access-token')
-    assert.strictEqual(await sessionStore.get('stale-state'), null)
+    assert.strictEqual(await stateStore.take('stale-state'), null)
   })
 })
 
@@ -727,8 +722,8 @@ describe('OAuth Routes Error Handling', () => {
       throw new Error('Authorization server unreachable')
     }
 
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'GET',
@@ -759,8 +754,8 @@ describe('OAuth Routes Error Handling', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     // Initiate flow to get valid state
     const authResponse = await fastify.inject({
@@ -796,8 +791,8 @@ describe('OAuth Routes Error Handling', () => {
     }
 
     await fastify.register(oauthClientPlugin, config)
-    const sessionStore = new MemorySessionStore(100)
-    await fastify.register(authRoutesPlugin, { sessionStore, callbackUrl: TEST_CALLBACK_URL })
+    const stateStore = new MemoryOAuthStateStore()
+    await fastify.register(authRoutesPlugin, { stateStore, callbackUrl: TEST_CALLBACK_URL })
 
     const response = await fastify.inject({
       method: 'POST',
