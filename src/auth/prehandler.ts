@@ -15,19 +15,13 @@ export function createAuthPreHandler (
       return
     }
 
-    // Match only the path, never the query string. `request.url` carries the
-    // query (e.g. `/mcp?x=/health`), so matching the raw URL lets an unanchored
-    // or suffix-anchored excludedPath pattern be satisfied by a crafted query
-    // and skip token validation for a protected route.
-    const path = request.url.split('?')[0]
-
     // Skip authorization for well-known endpoints
-    if (path.startsWith('/.well-known/') || path.startsWith('/mcp/.well-known')) {
+    if (request.url.startsWith('/.well-known/') || request.url.startsWith('/mcp/.well-known')) {
       return
     }
 
     // Skip authorization for OAuth flow endpoints (authorize initiates, callback receives code, register is pre-auth)
-    if (path.startsWith('/oauth/authorize') || path.startsWith('/oauth/callback') || path.startsWith('/oauth/register')) {
+    if (request.url.startsWith('/oauth/authorize') || request.url.startsWith('/oauth/callback') || request.url.startsWith('/oauth/register')) {
       return
     }
 
@@ -92,27 +86,40 @@ export function createAuthPreHandler (
 }
 
 /**
+ * The path the router matches for a request target, mirroring find-my-way: an
+ * absolute-form target (`http://host/path`) loses its origin, and the path ends
+ * at the first `?` or `#`.
+ */
+function getRoutedPath (url: string): string {
+  const target = url.startsWith('/') ? url : url.replace(/^https?:\/\/.*?\//, '/')
+  return target.split(/[?#]/, 1)[0]
+}
+
+/**
  * Decide whether a request URL matches an excluded path and should therefore
  * skip token validation.
  *
- * Only the path is matched, never the query string. `request.url` carries the
- * query (e.g. `/mcp?x=/health`), so matching the raw URL would let an unanchored
- * or suffix-anchored `RegExp` entry (e.g. `/\/health$/`) be satisfied by the
- * query and reach a protected route unauthenticated.
+ * Only the path the router sees is matched. Anything else in the request target
+ * (query, fragment, origin) is chosen freely by the client, so matching it would
+ * let a pattern such as `/\/health$/` be satisfied while a protected route runs.
  *
- * String entries are matched on a segment boundary so `/health` excludes
- * `/health` and its children but not a sibling like `/health-check`.
- * `RegExp` entries with the `g` or `y` flag have their `lastIndex` reset before
- * every match so they do not carry state between requests.
+ * With Fastify's `useSemicolonDelimiter` option the path also ends at the first
+ * `;`. Rather than depend on that option, a path containing `;` must be excluded
+ * under both readings.
  */
 export function isPathExcluded (url: string, excludedPaths: (string | RegExp)[]): boolean {
-  const path = url.split('?')[0]
+  const path = getRoutedPath(url)
 
+  return matchesExcludedPath(path, excludedPaths) &&
+    (!path.includes(';') || matchesExcludedPath(path.split(';', 1)[0], excludedPaths))
+}
+
+function matchesExcludedPath (path: string, excludedPaths: (string | RegExp)[]): boolean {
   return excludedPaths.some(entry => {
     if (typeof entry === 'string') {
       // Segment boundary; a trailing slash on the pattern is treated the same.
       const prefix = entry.replace(/\/+$/, '')
-      return path === prefix || (prefix !== '' && path.startsWith(prefix + '/'))
+      return path === entry || path === prefix || (prefix !== '' && path.startsWith(prefix + '/'))
     }
 
     // Reset lastIndex so stateful regexes (`g`/`y` flags) are tested afresh on

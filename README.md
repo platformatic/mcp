@@ -1566,8 +1566,9 @@ authorization: {
 }
 ```
 
-Matching is done against the request path only (the query string is never
-considered), so a pattern cannot be satisfied by a crafted query string.
+Matching is done against the request path only. The query string, fragment and
+origin of the request target are never considered, so they cannot be used to
+satisfy a pattern.
 
 - String entries are matched on a segment boundary: `'/health'` excludes
   `/health` and `/health/...`, but not a sibling such as `/health-check`.

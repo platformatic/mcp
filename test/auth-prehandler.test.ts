@@ -1,5 +1,8 @@
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import type { TestContext } from 'node:test'
+import { connect } from 'node:net'
+import type { AddressInfo } from 'node:net'
+import { text } from 'node:stream/consumers'
 import Fastify from 'fastify'
 import { createAuthPreHandler, isPathExcluded } from '../src/auth/prehandler.ts'
 import { colonScopeHierarchy } from '../src/index.ts'
@@ -683,6 +686,24 @@ describe('Authorization PreHandler', () => {
       t.assert.strictEqual((await app.inject({ method: 'GET', url: '/mcp?x=/health' })).statusCode, 401)
     })
 
+    // Sent over a raw socket: HTTP clients normalize these request targets away.
+    test('a crafted request target does not reach a protected route', async (t: TestContext) => {
+      const config = createTestAuthConfig({ excludedPaths: [/\/health$/, /public/] })
+      const server = Fastify({ routerOptions: { useSemicolonDelimiter: true } })
+      t.after(() => server.close())
+      server.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
+      server.get('/mcp', async () => ({ ok: true }))
+      await server.listen({ port: 0, host: '127.0.0.1' })
+      const { port } = server.server.address() as AddressInfo
+
+      for (const target of ['/mcp', '/mcp?/health', '/mcp#/health', '/mcp;/health', 'http://public/mcp']) {
+        const socket = connect(port, '127.0.0.1')
+        socket.end(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`)
+        const response = await text(socket)
+        t.assert.match(response, /^HTTP\/1\.1 401 /, target)
+      }
+    })
+
     test('a stateful RegExp (g flag) does not carry lastIndex between requests', async (t: TestContext) => {
       const config = createTestAuthConfig({ excludedPaths: [/\/public\//g] })
       app.addHook('preHandler', createAuthPreHandler(config, rejectingValidator()))
@@ -703,6 +724,25 @@ describe('isPathExcluded', () => {
     t.assert.strictEqual(isPathExcluded('/mcp?x=/health', [/\/health$/]), false)
     t.assert.strictEqual(isPathExcluded('/health', [/\/health$/]), true)
     t.assert.strictEqual(isPathExcluded('/health?x=1', [/\/health$/]), true)
+  })
+
+  test('ignores everything in the request target the router does not route on', (t: TestContext) => {
+    // find-my-way ends the path at `#` as well as `?`
+    t.assert.strictEqual(isPathExcluded('/mcp#/health', [/\/health$/]), false)
+    t.assert.strictEqual(isPathExcluded('/health#x', [/\/health$/]), true)
+    // ... and drops the origin of an absolute-form target
+    t.assert.strictEqual(isPathExcluded('http://public/mcp', [/public/]), false)
+    t.assert.strictEqual(isPathExcluded('http://x?/health/mcp', ['/health']), true)
+    t.assert.strictEqual(isPathExcluded('http://example.com/health', ['/health']), true)
+    // `;` only ends the path with useSemicolonDelimiter: both readings must match
+    t.assert.strictEqual(isPathExcluded('/mcp;/health', [/\/health$/]), false)
+    t.assert.strictEqual(isPathExcluded('/health;x', ['/health']), false)
+    t.assert.strictEqual(isPathExcluded('/public/a;b', ['/public']), true)
+  })
+
+  test('a "/" entry excludes only the root path', (t: TestContext) => {
+    t.assert.strictEqual(isPathExcluded('/', ['/']), true)
+    t.assert.strictEqual(isPathExcluded('/mcp', ['/']), false)
   })
 
   test('matches string entries on a segment boundary', (t: TestContext) => {
