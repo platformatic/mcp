@@ -11,10 +11,11 @@ export interface OAuthClientConfig {
   authorizationServer: string
   resourceUri?: string
   /**
-   * This server's OAuth callback, sent as `redirect_uri`. Defaults to
-   * `${resourceUri}/oauth/callback`; it is never taken from the request.
+   * This server's OAuth callback, sent as `redirect_uri`. Defaults to the
+   * `/oauth/callback` route, under the plugin's route prefix, on the origin of
+   * `resourceUri`; it is never taken from the request.
    */
-  redirectUri?: string
+  callbackUrl?: string
   scopes?: string[]
   dynamicRegistration?: boolean
   /**
@@ -52,8 +53,8 @@ export interface TokenResponse {
 }
 
 export interface OAuthClientMethods {
-  /** The callback sent as `redirect_uri`, or undefined when neither `redirectUri` nor `resourceUri` is configured. */
-  readonly redirectUri: string | undefined
+  /** The callback sent as `redirect_uri`, or undefined when neither `callbackUrl` nor `resourceUri` is configured. */
+  readonly callbackUrl: string | undefined
   generatePKCEChallenge(): PKCEChallenge
   generateState(): string
   createAuthorizationRequest(additionalParams?: Record<string, string>): Promise<AuthorizationRequest>
@@ -131,9 +132,26 @@ function withoutTrailingSlash (url: string): string {
  * configuration only. By default it is where the callback route is served:
  * `/oauth/callback` under the route prefix, on the resource's origin.
  */
-export function oauthCallbackUrl (opts: OAuthClientConfig, prefix?: string): string | undefined {
-  if (opts.redirectUri) return opts.redirectUri
-  return opts.resourceUri ? new URL(resolveRouteUrl(prefix, '/oauth/callback'), opts.resourceUri).href : undefined
+export function resolveOAuthCallbackUrl (callbackUrl?: string, resourceUri?: string, prefix?: string): string {
+  let url: URL
+
+  try {
+    url = callbackUrl === undefined ? new URL(resolveRouteUrl(prefix, '/oauth/callback'), resourceUri) : new URL(callbackUrl)
+  } catch {
+    throw new TypeError('oauth2Client.callbackUrl must be an absolute HTTP(S) URL')
+  }
+
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.hash) {
+    throw new TypeError('oauth2Client.callbackUrl must be an absolute HTTP(S) URL without credentials or a fragment')
+  }
+
+  return url.href
+}
+
+/** The configured callback, or undefined when there is nothing to build it from. */
+function oauthCallbackUrl (opts: OAuthClientConfig, prefix?: string): string | undefined {
+  if (opts.callbackUrl === undefined && !opts.resourceUri) return undefined
+  return resolveOAuthCallbackUrl(opts.callbackUrl, opts.resourceUri, prefix)
 }
 
 async function discoverOIDCEndpoints (
@@ -238,7 +256,7 @@ const oauthClientPlugin: FastifyPluginAsync<OAuthClientConfig> = async (fastify,
   // but our implementation provides all necessary OAuth client functionality
 
   const oauthClientMethods: OAuthClientMethods = {
-    redirectUri: oauthCallbackUrl(opts, fastify.prefix),
+    callbackUrl: oauthCallbackUrl(opts, fastify.prefix),
 
     generatePKCEChallenge (): PKCEChallenge {
       const codeVerifier = randomBytes(32).toString('base64url')

@@ -167,6 +167,15 @@ const mcpDecoratorsPlugin: FastifyPluginAsync<MCPDecoratorsOptions> = async (app
       throw new Error('Resource definition must have a uri or uriPattern')
     }
 
+    // Multiple captures in one segment can cause exponential regex backtracking.
+    // Slash-separated captures cannot overlap because each matches only [^/]+.
+    for (const segment of uriPattern.split('/')) {
+      const placeholders = segment.match(/\{[^}]*\}/g)
+      if (placeholders && placeholders.length > 1) {
+        throw new Error('Resource URI templates must contain at most one placeholder per slash-delimited segment')
+      }
+    }
+
     // Convert uriPattern to uri for the definition
     const resourceDefinition = {
       ...definition,

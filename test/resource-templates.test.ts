@@ -175,6 +175,40 @@ describe('Resource Templates', () => {
     t.assert.deepStrictEqual(templateNames, ['agent', 'diary'])
   })
 
+  test('registration rejects multiple placeholders in one slash-delimited segment', async (t: TestContext) => {
+    const app = Fastify()
+    t.after(() => app.close())
+    await app.register(mcpPlugin)
+    await app.ready()
+
+    const templates = [
+      'x://{a}{b}{c}{d}{e}{f}{g}{h}Z',
+      'files://{name}{extension}',
+      'files://{name}.{extension}',
+      'files://{name}-{extension}',
+      'files://{name}%2F{extension}',
+      'files://{name}?extension={extension}',
+      'files://{name}/{id}{id}',
+      'files://static/{name}.{extension}/end'
+    ]
+
+    for (const template of templates) {
+      for (const definition of [{ name: 'unsafe', uri: template }, { name: 'unsafe', uriPattern: template }]) {
+        t.assert.throws(() => app.mcpAddResource(definition), {
+          message: 'Resource URI templates must contain at most one placeholder per slash-delimited segment'
+        }, template)
+      }
+    }
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      payload: { jsonrpc: JSONRPC_VERSION, id: 1, method: 'resources/templates/list' } satisfies JSONRPCRequest
+    })
+    const result = (response.json() as JSONRPCResultResponse).result as ListResourceTemplatesResult
+    t.assert.deepStrictEqual(result.resourceTemplates, [])
+  })
+
   describe('resources/read against a template', () => {
     async function read (app: ReturnType<typeof Fastify>, uri: string) {
       const response = await app.inject({
@@ -217,6 +251,31 @@ describe('Resource Templates', () => {
       }])
     })
 
+    test('supports one placeholder per segment with literal prefixes and suffixes', async (t: TestContext) => {
+      const app = Fastify()
+      t.after(() => app.close())
+      await app.register(mcpPlugin)
+      await app.ready()
+
+      let params: unknown
+      app.mcpAddResource({ name: 'file', uriPattern: 'files://tenant-{tenant}/docs/v1.0-{id}.json' }, async (uri, context) => {
+        params = context.uriParams
+        return { contents: [{ uri, text: 'ok' }] }
+      })
+
+      t.assert.ok((await read(app, 'files://tenant-acme/docs/v1.0-report.json.json')).result)
+      t.assert.deepStrictEqual(params, { tenant: 'acme', id: 'report.json' })
+      for (const uri of [
+        'files://tenant-/docs/v1.0-report.json',
+        'files://tenant-acme/docs/v1.0-.json',
+        'files://tenant-acme/docs/v1x0-report.json',
+        'files://tenant-acme/docs/v1.0-report.json/extra',
+        `files://tenant-${'a'.repeat(10000)}/docs/v1.0-${'a'.repeat(10000)}Z`
+      ]) {
+        t.assert.strictEqual((await read(app, uri)).error?.code, -32002, uri)
+      }
+    })
+
     test('percent-decodes extracted params', async (t: TestContext) => {
       const app = Fastify()
       t.after(() => app.close())
@@ -231,6 +290,36 @@ describe('Resource Templates', () => {
 
       await read(app, 'files://hello%20world')
       t.assert.deepStrictEqual(params, { name: 'hello world' })
+    })
+
+    test('rejects decoded path separators and dot segments', async (t: TestContext) => {
+      const app = Fastify()
+      t.after(() => app.close())
+      await app.register(mcpPlugin)
+      await app.ready()
+
+      let calls = 0
+      app.mcpAddResource({ name: 'file', uriPattern: 'file:///docs/{name}' }, async (uri) => {
+        calls++
+        return { contents: [{ uri, text: 'ok' }] }
+      })
+
+      for (const uri of [
+        'file:///docs/..%2F..%2Fetc%2Fpasswd',
+        'file:///docs/name%5Cfile',
+        'file:///docs/.',
+        'file:///docs/..',
+        'file:///docs/%2e%2e',
+        'file:///docs/..%252F..%252Fetc%252Fpasswd',
+        'file:///docs/name%255Cfile',
+        'file:///docs/%252e%252e',
+        'file:///docs/%25%32%46',
+        'file:///docs/name%ZZ%2Ffile'
+      ]) {
+        const body = await read(app, uri)
+        t.assert.strictEqual(body.error?.code, -32002, uri)
+      }
+      t.assert.strictEqual(calls, 0)
     })
 
     test('placeholders do not span slashes or match empty segments', async (t: TestContext) => {

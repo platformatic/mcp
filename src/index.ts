@@ -29,7 +29,7 @@ import { resolveRouteUrl } from './utils/route-url.ts'
 import wellKnownRoutes from './routes/well-known.ts'
 import { TokenValidator } from './auth/token-validator.ts'
 import { createAuthPreHandler } from './auth/prehandler.ts'
-import oauthClientPlugin from './auth/oauth-client.ts'
+import oauthClientPlugin, { resolveOAuthCallbackUrl } from './auth/oauth-client.ts'
 import authRoutesPlugin from './routes/auth-routes.ts'
 import { quitWithTimeout } from './redis-quit-with-timeout.ts'
 import { createJsonSchemaValidator } from './validation/json-schema-validator.ts'
@@ -403,9 +403,17 @@ const mcpPlugin = fp(async function (app: FastifyInstance, opts: MCPPluginOption
       app.addHook('preHandler', authPreHandler)
     }
 
-    // Register OAuth client plugin if configured
+    // Register OAuth client plugin if configured. Resolve its callback from
+    // canonical configuration once; request Host and forwarded headers are untrusted.
     if (opts.authorization.oauth2Client) {
-      await app.register(oauthClientPlugin, opts.authorization.oauth2Client)
+      await app.register(oauthClientPlugin, {
+        ...opts.authorization.oauth2Client,
+        callbackUrl: resolveOAuthCallbackUrl(
+          opts.authorization.oauth2Client.callbackUrl,
+          opts.authorization.resourceUri,
+          app.prefix
+        )
+      })
     }
   }
 

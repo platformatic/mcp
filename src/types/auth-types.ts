@@ -110,7 +110,12 @@ export type AuthorizationConfig =
     enabled: true
     authorizationServers: string[]
     resourceUri: string
-    /** Paths to exclude from authorization (e.g., health checks). Supports string prefix or RegExp. */
+    /**
+     * Paths to exclude from authorization (e.g., health checks). String entries
+     * are matched on a path segment boundary and `RegExp` entries should be
+     * anchored at the start of the path. Matching never considers the query
+     * string, so patterns cannot be satisfied by a crafted `?query=`.
+     */
     excludedPaths?: (string | RegExp)[]
     /**
      * Which routes require a bearer token.
@@ -158,6 +163,8 @@ export type AuthorizationConfig =
       clientSecret?: string
       authorizationServer: string
       resourceUri?: string
+      /** Canonical OAuth callback URL. Defaults to /oauth/callback on resourceUri's origin. */
+      callbackUrl?: string
       scopes?: string[]
       dynamicRegistration?: boolean
       /**

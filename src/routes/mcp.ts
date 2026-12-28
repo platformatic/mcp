@@ -281,6 +281,12 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
    * you", and a 403 would confirm to an attacker that the ID is live. Runs
    * ahead of anything else that reads the session. Modern requests have no
    * session, and ignore a stray `Mcp-Session-Id`.
+   *
+   * A session without an owner is usable only by a request without a verified
+   * token (authorization disabled, or `/mcp` listed in `excludedPaths`) or one
+   * whose resolver identifies nobody. In every other combination the owner must
+   * match: a session missing one is a legacy or injected record, and an owned
+   * session is never open to a request that carries no identity.
    */
   async function enforceSessionOwner (request: FastifyRequest, reply: FastifyReply): Promise<void> {
     if (isModern(request)) return
@@ -288,10 +294,15 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
     if (!sessionId) return
 
     const session = await sessionStore.get(sessionId)
-    if (session?.ownerSub === undefined) return
+    // No such session: the route handler answers
+    if (!session) return
 
+    const { ownerSub, ownerIss, ownerClient } = session
     const owner = await sessionOwnerOf(request)
-    if (session.ownerSub !== owner?.sub || session.ownerIss !== owner?.iss || session.ownerClient !== owner?.client) {
+    const unowned = ownerSub === undefined && ownerIss === undefined && ownerClient === undefined
+    if (unowned && (!owner || !request.tokenPayload)) return
+
+    if (!owner || ownerSub !== owner.sub || ownerIss !== owner.iss || ownerClient !== owner.client) {
       request.log.warn({ sessionId }, 'Rejected MCP request for a session owned by a different user')
       return reply.code(404).type('application/json').send({ error: 'Session not found' })
     }

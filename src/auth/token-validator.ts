@@ -107,10 +107,11 @@ export class TokenValidator {
         try {
           const payload = await this.jwtVerifier(token)
 
-          // Sessions, tasks and sealed state are bound to the subject, so it
-          // must be a usable identifier, as introspection already requires.
+          // fast-jwt only checks that `sub` is present. Sessions, tasks and
+          // sealed state are bound to it, so it must be usable as an owner, as
+          // for introspection below.
           if (typeof payload.sub !== 'string' || payload.sub === '') {
-            return { valid: false, error: 'Invalid subject claim' }
+            return { valid: false, error: 'Missing subject claim' }
           }
 
           // Validate audience if required

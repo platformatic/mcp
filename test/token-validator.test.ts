@@ -903,7 +903,7 @@ describe('round 12: signing keys', () => {
     for (const sub of [12345, '', { id: 'alice' }]) {
       const result = await validator.validateToken(createTestJWT({ sub } as any))
       t.assert.strictEqual(result.valid, false, JSON.stringify(sub))
-      t.assert.strictEqual(result.error, 'Invalid subject claim')
+      t.assert.strictEqual(result.error, 'Missing subject claim')
     }
   })
 })

@@ -294,12 +294,17 @@ describe('client ID metadata document (SEP-991)', () => {
   test('the document identifies itself by its own URL', (t: TestContext) => {
     const url = 'https://mcp.example.com/.well-known/oauth-client'
     const doc = buildClientIdMetadataDocument(
-      { authorizationServer: 'https://auth.example.com', resourceUri: 'https://mcp.example.com', scopes: ['read'] },
+      {
+        authorizationServer: 'https://auth.example.com',
+        resourceUri: 'https://mcp.example.com',
+        callbackUrl: 'https://login.example.com/oauth/callback',
+        scopes: ['read']
+      },
       url
     )
 
     t.assert.strictEqual(doc.client_id, url)
-    t.assert.deepStrictEqual(doc.redirect_uris, ['https://mcp.example.com/oauth/callback'])
+    t.assert.deepStrictEqual(doc.redirect_uris, ['https://login.example.com/oauth/callback'])
     t.assert.strictEqual(doc.scope, 'read')
   })
 

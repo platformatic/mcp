@@ -7,37 +7,6 @@ import { getResourceMetadataUrl } from './resource-metadata.ts'
 /** Route config key marking the plugin's own pre-authorization OAuth routes. */
 export const SKIP_BEARER_AUTH = 'mcpSkipBearerAuth'
 
-const ABSOLUTE_FORM = /^https?:\/\/.*?\//
-
-/**
- * The path the router matched for this request, worked out the way
- * find-my-way does it: absolute-form targets lose their origin, the path
- * ends at the first `?` or `#` (or `;` with `useSemicolonDelimiter`), and it
- * is percent-decoded. Exclusions must see the same path the router routed,
- * or a suffix the router ignores could select an excluded path. Returns
- * undefined when the path cannot be decoded, so nothing is excluded.
- */
-function routedPath (request: FastifyRequest): string | undefined {
-  const config = request.server.initialConfig as { useSemicolonDelimiter?: boolean, routerOptions?: { useSemicolonDelimiter?: boolean } }
-  const semicolon = config.routerOptions?.useSemicolonDelimiter ?? config.useSemicolonDelimiter ?? false
-  let path = request.url
-  if (path.charCodeAt(0) !== 47) {
-    path = path.replace(ABSOLUTE_FORM, '/')
-  }
-  for (let i = 0; i < path.length; i++) {
-    const char = path.charCodeAt(i)
-    if (char === 63 || char === 35 || (char === 59 && semicolon)) {
-      path = path.slice(0, i)
-      break
-    }
-  }
-  try {
-    return decodeURI(path)
-  } catch {
-    return undefined
-  }
-}
-
 export const BEARER_SCHEME = /^bearer +(.*)$/i
 
 export function createAuthPreHandler (
@@ -65,21 +34,15 @@ export function createAuthPreHandler (
       return
     }
 
-    const pathname = routedPath(request)
-    if (pathname !== undefined) {
-      // A well-known URL that matches no route answers 404, not 401, so
-      // clients probing discovery locations can tell "not here" apart.
-      if (request.is404 && pathname.startsWith('/.well-known/')) {
-        return
-      }
+    // A well-known URL that matches no route answers 404, not 401, so
+    // clients probing discovery locations can tell "not here" apart.
+    if (request.is404 && getRoutedPath(request.url)?.startsWith('/.well-known/')) {
+      return
+    }
 
-      // Skip authorization for custom excluded paths. They match the routed
-      // path only: the query string and fragment are the caller's to choose.
-      if (config.excludedPaths?.some(path =>
-        typeof path === 'string' ? pathname.startsWith(path) : path.test(pathname)
-      )) {
-        return
-      }
+    // Skip authorization for custom excluded paths
+    if (config.excludedPaths && isPathExcluded(request.url, config.excludedPaths)) {
+      return
     }
 
     // Extract Bearer token from Authorization header
@@ -135,6 +98,56 @@ export function createAuthPreHandler (
 
     request.log.debug({ sub: validationResult.payload?.sub }, 'Token validation successful')
   }
+}
+
+/**
+ * The path the router matches for a request target, mirroring find-my-way: an
+ * absolute-form target (`http://host/path`) loses its origin, the path ends at
+ * the first `?` or `#`, and it is percent-decoded. Undefined when the path
+ * cannot be decoded, so nothing is excluded.
+ */
+function getRoutedPath (url: string): string | undefined {
+  const target = url.startsWith('/') ? url : url.replace(/^https?:\/\/.*?\//, '/')
+  try {
+    return decodeURI(target.split(/[?#]/, 1)[0])
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Decide whether a request URL matches an excluded path and should therefore
+ * skip token validation.
+ *
+ * Only the path the router sees is matched. Anything else in the request target
+ * (query, fragment, origin) is chosen freely by the client, so matching it would
+ * let a pattern such as `/\/health$/` be satisfied while a protected route runs.
+ *
+ * With Fastify's `useSemicolonDelimiter` option the path also ends at the first
+ * `;`. Rather than depend on that option, a path containing `;` must be excluded
+ * under both readings.
+ */
+export function isPathExcluded (url: string, excludedPaths: (string | RegExp)[]): boolean {
+  const path = getRoutedPath(url)
+  if (path === undefined) return false
+
+  return matchesExcludedPath(path, excludedPaths) &&
+    (!path.includes(';') || matchesExcludedPath(path.split(';', 1)[0], excludedPaths))
+}
+
+function matchesExcludedPath (path: string, excludedPaths: (string | RegExp)[]): boolean {
+  return excludedPaths.some(entry => {
+    if (typeof entry === 'string') {
+      // Segment boundary; a trailing slash on the pattern is treated the same.
+      const prefix = entry.replace(/\/+$/, '')
+      return path === entry || path === prefix || (prefix !== '' && path.startsWith(prefix + '/'))
+    }
+
+    // Reset lastIndex so stateful regexes (`g`/`y` flags) are tested afresh on
+    // every request instead of carrying match state between requests.
+    entry.lastIndex = 0
+    return entry.test(path)
+  })
 }
 
 /**

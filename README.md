@@ -2122,7 +2122,7 @@ app.get('/health', async () => ({ status: 'ok' }))
 | `'mcp'` | Only the `/mcp` routes require a token. |
 
 If you keep the default and only need to open a few paths, list them in
-`excludedPaths` instead. Each entry is a path prefix string or a `RegExp`,
+`excludedPaths` instead. Each entry is a URL path string or a `RegExp`,
 matched against the path the router matched: decoded, and without the query
 string or fragment:
 
@@ -2133,6 +2133,17 @@ authorization: {
   excludedPaths: ['/health', /^\/public\//]
 }
 ```
+
+Matching is done against the request path only. The query string, fragment and
+origin of the request target are never considered, so they cannot be used to
+satisfy a pattern.
+
+- String entries are matched on a segment boundary: `'/health'` excludes
+  `/health` and `/health/...`, but not a sibling such as `/health-check`.
+- `RegExp` entries are anchored by you and should be anchored at the start of
+  the path (for example `/^\/public\//`). An unanchored or suffix-anchored
+  pattern such as `/\/health$/` is not exploitable through the query string but
+  is easy to get wrong, so prefer start-anchoring.
 
 `excludedPaths` also applies with `protectedRoutes: 'mcp'`, but there it only
 matters for the `/mcp` routes.
@@ -2211,13 +2222,13 @@ authorization: {
     // Authorization server
     authorizationServer: 'https://auth.example.com',
 
-    // This server: the OAuth callback is https://mcp.example.com/oauth/callback
-    // (or set redirectUri)
-    resourceUri: 'https://mcp.example.com',
-    
     // Application configuration
     scopes: ['read', 'write', 'admin'],
-    
+
+    // Optional canonical callback URL. Defaults to
+    // https://mcp.example.com/oauth/callback from authorization.resourceUri.
+    callbackUrl: 'https://mcp.example.com/oauth/callback',
+
     // Optional: Dynamic client registration
     dynamicRegistration: true
   }
@@ -2667,10 +2678,10 @@ await app.register(import('@fastify/bearer-auth'), {
     - `clientSecret`: OAuth client secret
     - `authorizationServer`: Authorization server URI.
     - `resourceUri`: Resource URI.
-    - `redirectUri`: This server's OAuth callback, sent as `redirect_uri` and advertised in
+    - `callbackUrl`: Canonical OAuth callback URL, sent as `redirect_uri` and advertised in
       client registration (default: the `/oauth/callback` route, under the plugin's route
-      prefix, on the origin of `resourceUri`). It comes from configuration only, never from
-      the request; with neither option set, `/oauth/authorize` answers 500
+      prefix, on the origin of `authorization.resourceUri`). It comes from configuration
+      only, never from the request
     - `scopes`: Requested OAuth scopes
     - `dynamicRegistration`: Enable dynamic client registration (default: false)
 - `requestStateSecret`: Secret (at least 32 bytes) that seals multi round-trip
@@ -2935,7 +2946,7 @@ app.mcpAddTool({
 
 Resource and prompt handlers also receive the same context object as tool handlers, enabling access to HTTP context and authorization information:
 
-When `uriPattern` contains `{name}` placeholders (an RFC 6570 level-1 template), `resources/read` for a concrete URI such as `context://data/42` is routed to it, and the values are available as `context.uriParams` (`{ id: '42' }`). Each placeholder matches a single non-empty segment of the URI as sent, and its value is percent-decoded, so `context://files/..%2Fsecret` yields `{ name: '../secret' }`: a decoded value can contain `/` or `..`, and a handler that maps it onto a path must validate it. An exact `uri` registration always takes precedence over a template.
+When `uriPattern` contains `{name}` placeholders (an RFC 6570 level-1 template), `resources/read` for a concrete URI such as `context://data/42` is routed to it, and the percent-decoded values are available as `context.uriParams` (`{ id: '42' }`). Each placeholder matches a single non-empty segment whose decoded value contains neither `/` nor `\\` and is not `.` or `..`; malformed percent encoding and values that still contain an encoded octet after decoding do not match. This prevents nested percent encoding from reintroducing a separator in a downstream decoder. An exact `uri` registration always takes precedence over a template. Both `uri` and `uriPattern` registrations throw if a slash-delimited segment contains more than one placeholder (for example, `{name}.{extension}`); use separate segments such as `{name}/{extension}` instead. Resource handlers should still validate parameters for their destination before using them in filesystem paths, object keys, or URLs.
 
 ```typescript
 // Resource handler with context
@@ -3242,7 +3253,7 @@ await app.register(mcpPlugin, {
 #### Session Management
 
 - **Session IDs are cryptographically secure:** Generated using Node.js crypto
-- **Sessions are bound to their owner:** With authorization enabled, a session remembers the issuer, `sub` and OAuth client (`client_id` or `azp`) of the token that created it; a subject is only unique per issuer, so both must match, and another app acting for the same user is a different owner, as for tasks. Requests (POST, GET, DELETE) presenting that `Mcp-Session-Id` with a token from a different issuer, for a different subject or from a different client get `404 Session not found`, the same answer as for an unknown session, so a leaked session ID cannot be used by another user. The issuer is the verified JWT `iss` (a trailing slash is ignored). Introspection responses may omit `iss` (RFC 7662); the issuer is then taken from configuration as `introspection:<introspectionEndpoint>`, the endpoint that vouched for the token, so such sessions never match a JWT or an introspection response that names an issuer
+- **Sessions are bound to their owner:** With authorization enabled, a session remembers the issuer, `sub` and OAuth client (`client_id` or `azp`) of the token that created it; a subject is only unique per issuer, so both must match, and another app acting for the same user is a different owner, as for tasks. Requests (POST, GET, DELETE) presenting that `Mcp-Session-Id` with a token from a different issuer, for a different subject or from a different client get `404 Session not found`, the same answer as for an unknown session, so a leaked session ID cannot be used by another user. The issuer is the verified JWT `iss` (a trailing slash is ignored). Introspection responses may omit `iss` (RFC 7662); the issuer is then taken from configuration as `introspection:<introspectionEndpoint>`, the endpoint that vouched for the token, so such sessions never match a JWT or an introspection response that names an issuer. A session without a recorded owner, or missing one of its fields (created by a version that did not record it, or injected into a shared store), is refused for any caller a bearer token identifies, and an owned session is refused for a request without an identity; such sessions expire with their ttl
 - **Automatic cleanup:** Sessions expire after 1 hour by default
 - **Message history limits:** Prevents unbounded memory growth
 - **Cross-instance isolation:** Sessions are properly isolated between instances
@@ -3402,6 +3413,8 @@ the changes to the plugin's own API and defaults:
 - **Legacy sessions are bound to the OAuth client too** (`SessionMetadata.ownerClient`), so a
   session opened through one app is `404` to another app the same user authorized. JWTs whose
   `sub` is not a non-empty string are refused, as introspection already did.
+  Sessions created by an earlier version did not record the client: when the token carries
+  `client_id` or `azp` they answer `404` after the upgrade, and the client must initialize again.
 - **Tasks are bound to user, OAuth client and issuer**, not the user alone, in both eras.
   `TaskRecord.authSubject` now holds that principal as a JSON string rather than a bare user
   id, so code that reads task records or calls `list(subject)` on a `MemoryTaskStore` or

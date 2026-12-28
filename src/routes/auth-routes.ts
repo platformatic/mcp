@@ -155,9 +155,9 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
 
       // The callback comes from configuration, the same one the client
       // metadata advertises: a Host header is the caller's to choose.
-      const callbackUrl = fastify.oauthClient.redirectUri
+      const callbackUrl = fastify.oauthClient.callbackUrl
       if (!callbackUrl) {
-        fastify.log.error('OAuth authorization needs oauth2Client.resourceUri or oauth2Client.redirectUri to build its callback URL')
+        fastify.log.error('OAuth authorization needs oauth2Client.resourceUri or oauth2Client.callbackUrl to build its callback URL')
         return reply.status(500).send({
           error: 'server_error',
           error_description: 'The OAuth callback URL is not configured'

@@ -12,6 +12,7 @@ import type { AuthSession } from '../src/auth/authorization-state.ts'
 
 const originalDispatcher = getGlobalDispatcher()
 const mockAgent = new MockAgent()
+const TEST_CALLBACK_URL = 'https://mcp.example.com/oauth/callback'
 mockAgent.disableNetConnect()
 setGlobalDispatcher(mockAgent)
 
@@ -36,7 +37,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -53,8 +54,54 @@ describe('OAuth Routes', () => {
     const location = new URL(response.headers.location)
     assert.strictEqual(location.origin, 'https://auth.example.com')
     assert.strictEqual(location.pathname, '/oauth/authorize')
+    assert.strictEqual(location.searchParams.get('redirect_uri'), TEST_CALLBACK_URL)
     assert.ok(location.searchParams.get('state'))
     assert.ok(location.searchParams.get('code_challenge'))
+  })
+
+  test('should ignore request host and forwarded headers when building the callback URL', async (t) => {
+    const scenarios = [
+      {
+        name: 'untrusted Host',
+        trustProxy: false,
+        headers: { host: 'attacker.example' }
+      },
+      {
+        name: 'trusted proxy headers',
+        trustProxy: true,
+        headers: {
+          host: 'mcp.example.com',
+          'x-forwarded-host': 'attacker.example',
+          'x-forwarded-proto': 'http'
+        }
+      }
+    ]
+
+    for (const scenario of scenarios) {
+      await t.test(scenario.name, async (t) => {
+        const fastify = Fastify({ trustProxy: scenario.trustProxy })
+        t.after(async () => {
+          await fastify.close()
+        })
+
+        await fastify.register(oauthClientPlugin, {
+          clientId: 'test-client',
+          authorizationServer: 'https://auth.example.com',
+          callbackUrl: TEST_CALLBACK_URL
+        })
+        await fastify.register(authRoutesPlugin)
+
+        const response = await fastify.inject({
+          method: 'GET',
+          url: '/oauth/authorize',
+          headers: scenario.headers
+        })
+
+        assert.strictEqual(response.statusCode, 302)
+        const location = new URL(response.headers.location!)
+        assert.strictEqual(location.searchParams.get('redirect_uri'), TEST_CALLBACK_URL)
+      })
+    }
   })
 
   test('should handle OAuth callback with valid code', async (t) => {
@@ -78,7 +125,7 @@ describe('OAuth Routes', () => {
       clientId: 'test-client',
       clientSecret: 'test-secret',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -119,7 +166,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -145,7 +192,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -171,7 +218,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -209,7 +256,7 @@ describe('OAuth Routes', () => {
       clientId: 'test-client',
       clientSecret: 'test-secret',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -246,7 +293,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -280,7 +327,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -314,7 +361,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -342,7 +389,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -495,7 +542,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -523,7 +570,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -551,7 +598,7 @@ describe('OAuth Routes', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -576,7 +623,7 @@ describe('OAuth Routes', () => {
     await fastify.register(oauthClientPlugin, {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     })
 
     let authorizationRequestCreated = false
@@ -622,7 +669,7 @@ describe('OAuth Routes', () => {
       clientId: 'test-client',
       clientSecret: 'test-secret',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     })
 
     const stateSecret = 'a'.repeat(32)
@@ -663,7 +710,7 @@ describe('OAuth Routes Error Handling', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -701,7 +748,7 @@ describe('OAuth Routes Error Handling', () => {
       clientId: 'test-client',
       clientSecret: 'test-secret',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -739,7 +786,7 @@ describe('OAuth Routes Error Handling', () => {
     const config = {
       clientId: 'test-client',
       authorizationServer: 'https://auth.example.com',
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     }
 
     await fastify.register(oauthClientPlugin, config)
@@ -796,7 +843,7 @@ describe('round 15: callback URL, metadata issuer and pre-authorization routes',
     pool.intercept({ path: '/.well-known/openid-configuration', method: 'GET' }).reply(404, {})
     const fastify = Fastify({ logger: false })
     t.after(() => fastify.close())
-    await fastify.register(oauthClientPlugin, { clientId: 'test-client', authorizationServer: server, redirectUri: 'https://mcp.example.com/oauth/callback' })
+    await fastify.register(oauthClientPlugin, { clientId: 'test-client', authorizationServer: server, callbackUrl: 'https://mcp.example.com/oauth/callback' })
     const request = await fastify.oauthClient.createAuthorizationRequest()
     assert.strictEqual(new URL(request.authorizationUrl).origin, server)
   })
@@ -816,7 +863,7 @@ describe('round 16: pending authorizations and the default callback', () => {
       clientId: 'test-client',
       clientSecret: 'test-secret',
       authorizationServer: server,
-      redirectUri: 'https://mcp.example.com/oauth/callback',
+      callbackUrl: 'https://mcp.example.com/oauth/callback',
       ...extra
     })
     await fastify.register(authRoutesPlugin)
@@ -917,7 +964,7 @@ describe('round 17: pending authorizations live in their cookie', () => {
     await fastify.register(oauthClientPlugin, {
       clientId: 'test-client',
       authorizationServer: server,
-      redirectUri: 'https://mcp.example.com/oauth/callback'
+      callbackUrl: 'https://mcp.example.com/oauth/callback'
     })
     await fastify.register(authRoutesPlugin, { stateSecret })
     return fastify
