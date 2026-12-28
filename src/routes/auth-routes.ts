@@ -1,9 +1,19 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify'
 import fp from 'fastify-plugin'
 import { Type } from '@sinclair/typebox'
-import { BEARER_SCHEME } from '../auth/prehandler.ts'
-import type { OAuthStateStore } from '../stores/oauth-state-store.ts'
+import { BEARER_SCHEME, SKIP_BEARER_AUTH } from '../auth/prehandler.ts'
+import { AUTHORIZATION_STATE_TTL_MS, AuthorizationStateSealer } from '../auth/authorization-state.ts'
+import type { AuthSession } from '../auth/authorization-state.ts'
 import type { DCRHooks, DCRRequest, DCRResponse } from '../types/auth-types.ts'
+
+export type { AuthSession } from '../auth/authorization-state.ts'
+
+/**
+ * Prefix of the cookie carrying a pending authorization to its callback.
+ * Each authorization gets its own, named after its state, so flows started
+ * in two tabs do not overwrite each other.
+ */
+export const AUTHORIZATION_STATE_COOKIE = 'mcp_oauth_state_'
 
 export interface AuthorizationCallbackQuery {
   code?: string
@@ -17,8 +27,12 @@ export interface TokenRefreshBody {
 }
 
 export interface AuthRoutesOptions {
-  stateStore: OAuthStateStore
-  callbackUrl: string
+  /**
+   * Secret sealing pending authorizations into their cookie (default: a
+   * per-process random one). Every instance that can serve the callback
+   * needs the same one; a list rotates it, sealing with the first.
+   */
+  stateSecret?: string | Buffer | ReadonlyArray<string | Buffer>
   /** DCR hooks for custom request/response processing */
   dcrHooks?: DCRHooks
 }
@@ -93,11 +107,36 @@ const LogoutResponse = Type.Object({
   logout_status: Type.String()
 })
 
+function stateCookie (callbackUrl: string | undefined, state: string, value: string, ttlMs: number): string {
+  const url = callbackUrl ? new URL(callbackUrl) : undefined
+  const attributes = [
+    `${AUTHORIZATION_STATE_COOKIE}${state}=${value}`,
+    `Path=${url?.pathname ?? '/'}`,
+    `Max-Age=${Math.floor(ttlMs / 1000)}`,
+    'HttpOnly',
+    // Lax still sends it on the authorization server's top-level redirect back
+    'SameSite=Lax'
+  ]
+  if (url?.protocol === 'https:') attributes.push('Secure')
+  return attributes.join('; ')
+}
+
+function readCookie (header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=')
+    if (separator === -1 || part.slice(0, separator).trim() !== name) continue
+    return part.slice(separator + 1).trim()
+  }
+  return undefined
+}
+
 const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: FastifyInstance, opts) => {
-  const { stateStore, callbackUrl } = opts
+  const sealer = new AuthorizationStateSealer(opts.stateSecret)
 
   // Initiate OAuth authorization flow
   fastify.get('/oauth/authorize', {
+    config: { [SKIP_BEARER_AUTH]: true },
     schema: {
       querystring: AuthorizeQuerystring
     }
@@ -114,20 +153,35 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
         })
       }
 
-      // Create authorization request with PKCE and the configured canonical redirect_uri
+      // The callback comes from configuration, the same one the client
+      // metadata advertises: a Host header is the caller's to choose.
+      const callbackUrl = fastify.oauthClient.callbackUrl
+      if (!callbackUrl) {
+        fastify.log.error('OAuth authorization needs oauth2Client.resourceUri or oauth2Client.callbackUrl to build its callback URL')
+        return reply.status(500).send({
+          error: 'server_error',
+          error_description: 'The OAuth callback URL is not configured'
+        })
+      }
+
+      // Create authorization request with PKCE and redirect_uri
       const authRequest = await fastify.oauthClient.createAuthorizationRequest({
         ...(resource && { resource }),
         redirect_uri: callbackUrl
       })
 
-      await stateStore.create({
+      const sessionData: AuthSession = {
         state: authRequest.state,
         pkce: authRequest.pkce,
         resourceUri: resource,
         callbackUrl // Store for token exchange (must match)
-      })
-
-      // Redirect to authorization server
+      }
+      // The pending authorization travels in a cookie, so the callback only
+      // completes in the browser that started the flow (RFC 9700 Section
+      // 4.7.1): a callback URL from someone else's login carries a state this
+      // browser holds no cookie for.
+      const sealed = sealer.seal(sessionData, AUTHORIZATION_STATE_TTL_MS)
+      reply.header('Set-Cookie', stateCookie(callbackUrl, authRequest.state, sealed, AUTHORIZATION_STATE_TTL_MS))
       return reply.redirect(authRequest.authorizationUrl)
     } catch (error) {
       fastify.log.error({ error }, 'Failed to initiate OAuth authorization')
@@ -140,6 +194,7 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
 
   // Handle OAuth callback
   fastify.get('/oauth/callback', {
+    config: { [SKIP_BEARER_AUTH]: true },
     schema: {
       querystring: CallbackQuerystring,
       response: {
@@ -175,22 +230,31 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
         })
       }
 
-      // Each state is single use: taking it also removes it
-      const pending = await stateStore.take(state)
-      if (!pending) {
+      const cookie = readCookie(request.headers.cookie, AUTHORIZATION_STATE_COOKIE + state)
+      if (cookie === undefined) {
+        return reply.status(400).send({
+          error: 'invalid_request',
+          error_description: 'This authorization was not started from this browser'
+        })
+      }
+
+      const sessionData = sealer.open(cookie, state)
+      if (!sessionData) {
         return reply.status(400).send({
           error: 'invalid_request',
           error_description: 'Invalid or expired state parameter'
         })
       }
+      // The authorization server redeems a code once; the cookie goes too
+      reply.header('Set-Cookie', stateCookie(sessionData.callbackUrl, state, '', 0))
 
       // Exchange authorization code for tokens (include redirect_uri for OIDC compliance)
       const tokens = await fastify.oauthClient.exchangeCodeForToken(
         code,
-        pending.pkce,
-        pending.state,
+        sessionData.pkce,
+        sessionData.state,
         state,
-        pending.callbackUrl
+        sessionData.callbackUrl
       )
 
       // Never place access tokens in redirect URIs. Keep the legacy JSON
@@ -317,6 +381,7 @@ const authRoutesPlugin: FastifyPluginAsync<AuthRoutesOptions> = async (fastify: 
   // (Using oauth-client.dynamicClientRegistration here would cause an infinite loop
   // if OIDC discovery points back to this server.)
   fastify.post('/oauth/register', {
+    config: { [SKIP_BEARER_AUTH]: true },
     schema: {
       body: DynamicRegistrationRequest,
       response: {

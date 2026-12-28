@@ -1,26 +1,13 @@
 import type { FastifyRequest, FastifyReply, preHandlerHookHandler } from 'fastify'
 import type { AuthorizationConfig, ScopeImplies } from '../types/auth-types.ts'
 import { TokenValidator } from './token-validator.ts'
+import { isStdioRequest } from '../stdio-trust.ts'
 import { getResourceMetadataUrl } from './resource-metadata.ts'
 
+/** Route config key marking the plugin's own pre-authorization OAuth routes. */
+export const SKIP_BEARER_AUTH = 'mcpSkipBearerAuth'
+
 export const BEARER_SCHEME = /^bearer +(.*)$/i
-
-const PUBLIC_OAUTH_PATHS = new Set([
-  '/oauth/authorize',
-  '/oauth/callback',
-  '/oauth/register'
-])
-
-export function getRequestPathname (request: FastifyRequest): string {
-  const queryStart = request.url.indexOf('?')
-  return queryStart === -1 ? request.url : request.url.slice(0, queryStart)
-}
-
-function isWellKnownPath (pathname: string): boolean {
-  return pathname.startsWith('/.well-known/') ||
-    pathname === '/mcp/.well-known' ||
-    pathname.startsWith('/mcp/.well-known/')
-}
 
 export function createAuthPreHandler (
   config: AuthorizationConfig,
@@ -32,16 +19,24 @@ export function createAuthPreHandler (
       return
     }
 
-    const pathname = getRequestPathname(request)
-
-    // Skip authorization for well-known endpoints at a path-segment boundary.
-    if (isWellKnownPath(pathname)) {
+    // stdio is a local transport: the spec has it take credentials from the
+    // environment, not from HTTP bearer tokens, and only the in-process stdio
+    // transport can present this token.
+    if (isStdioRequest(request)) {
       return
     }
 
-    // Skip only the exact OAuth flow endpoints. Prefix matching would also
-    // exempt unrelated application routes such as /oauth/authorize-admin.
-    if (PUBLIC_OAUTH_PATHS.has(pathname)) {
+    // Skip authorization for the discovery and OAuth flow endpoints this
+    // plugin registers (metadata, authorize, callback, register). They are
+    // marked on the route, so an application route whose URL merely starts
+    // the same way stays protected.
+    if ((request.routeOptions.config as unknown as Record<string, unknown> | undefined)?.[SKIP_BEARER_AUTH] === true) {
+      return
+    }
+
+    // A well-known URL that matches no route answers 404, not 401, so
+    // clients probing discovery locations can tell "not here" apart.
+    if (request.is404 && getRoutedPath(request.url)?.startsWith('/.well-known/')) {
       return
     }
 
@@ -107,12 +102,17 @@ export function createAuthPreHandler (
 
 /**
  * The path the router matches for a request target, mirroring find-my-way: an
- * absolute-form target (`http://host/path`) loses its origin, and the path ends
- * at the first `?` or `#`.
+ * absolute-form target (`http://host/path`) loses its origin, the path ends at
+ * the first `?` or `#`, and it is percent-decoded. Undefined when the path
+ * cannot be decoded, so nothing is excluded.
  */
-function getRoutedPath (url: string): string {
+function getRoutedPath (url: string): string | undefined {
   const target = url.startsWith('/') ? url : url.replace(/^https?:\/\/.*?\//, '/')
-  return target.split(/[?#]/, 1)[0]
+  try {
+    return decodeURI(target.split(/[?#]/, 1)[0])
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -129,6 +129,7 @@ function getRoutedPath (url: string): string {
  */
 export function isPathExcluded (url: string, excludedPaths: (string | RegExp)[]): boolean {
   const path = getRoutedPath(url)
+  if (path === undefined) return false
 
   return matchesExcludedPath(path, excludedPaths) &&
     (!path.includes(';') || matchesExcludedPath(path.split(';', 1)[0], excludedPaths))
