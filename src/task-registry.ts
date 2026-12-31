@@ -13,6 +13,8 @@ import { identifiesUser } from './principal.ts'
 const DEFAULT_TASK_MAX_CONCURRENT = 1000
 const DEFAULT_TASK_MAX_PER_PRINCIPAL = 100
 const TASK_SHUTDOWN_GRACE_MS = 1000
+/** How long the drain waits for the store to take the outcomes it records. */
+const TASK_SHUTDOWN_RECORD_MS = 1000
 const SHUTTING_DOWN = 'The server shut down before this task finished'
 const SHUTDOWN_OUTCOME: TaskOutcome = {
   jsonrpc: JSONRPC_VERSION,
@@ -157,8 +159,9 @@ export function isRunningHere (store: TaskStore, taskId: string): boolean {
  * before the server closes rather than on a poll that comes too late.
  */
 export async function drainTasks (store: TaskStore, timeoutMs: number, waiters?: TaskWaiters): Promise<void> {
-  const registry = registries.get(store)
-  if (!registry) return
+  // Created here when no task has run yet: a request already in flight may
+  // still try to start the first one, and must find the registry closing.
+  const registry = registryFor(store)
   registry.closing = true
   for (const task of registry.live.values()) {
     if (task.waitingForInput) task.stop(new TaskStopped(SHUTTING_DOWN))
@@ -171,18 +174,19 @@ export async function drainTasks (store: TaskStore, timeoutMs: number, waiters?:
   for (const task of remaining) task.stop(new TaskStopped(SHUTTING_DOWN))
   await Promise.race([Promise.allSettled(remaining.map(task => task.done)), sleep(TASK_SHUTDOWN_GRACE_MS)])
 
-  // A handler that ignores its signal is still running; record the outcome for it.
-  for (const taskId of registry.live.keys()) {
-    try {
-      const failed = await store.updateStatus(taskId, 'failed', {
-        statusMessage: SHUTTING_DOWN,
-        outcome: SHUTDOWN_OUTCOME,
-        inputRequests: null,
-        clearPendingInputResponses: true
-      })
-      if (failed) waiters?.notify(failed)
-    } catch {
-      // already terminal
-    }
-  }
+  // A handler that ignores its signal is still running; record the outcome for
+  // it. All at once and against a deadline: with the store unreachable each
+  // write can take many seconds to fail, and `close()` waits for this. A task
+  // left unrecorded is reported failed once its lease lapses.
+  const recording = [...registry.live.keys()].map(async taskId => {
+    const failed = await store.updateStatus(taskId, 'failed', {
+      statusMessage: SHUTTING_DOWN,
+      outcome: SHUTDOWN_OUTCOME,
+      inputRequests: null,
+      clearPendingInputResponses: true
+    })
+    if (failed) waiters?.notify(failed)
+  })
+  // A rejection means the task is already terminal, or the store is gone.
+  await Promise.race([Promise.allSettled(recording), sleep(TASK_SHUTDOWN_RECORD_MS)])
 }
