@@ -2404,6 +2404,7 @@ Behavior notes:
 - Spread the incoming schema when you want to preserve existing fields.
 - The callback is synchronous and must return a schema object.
 - Returned metadata applies only to Fastify/OpenAPI schema fields.
+- A `response` schema on `mcp.post` also shapes the JSON that is sent: Fastify drops fields the schema does not list. Responses sent as an event stream are not affected.
 - OAuth and well-known routes are not customized by this option in this version.
 
 Security notes:

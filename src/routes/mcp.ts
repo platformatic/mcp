@@ -115,6 +115,15 @@ function isThenable (value: unknown): value is PromiseLike<unknown> {
   )
 }
 
+/**
+ * Whether the client has already disconnected. The request stream itself is
+ * destroyed once its body is read, so it cannot tell; the socket and the
+ * response can.
+ */
+function clientGone (request: FastifyRequest, reply: FastifyReply): boolean {
+  return reply.raw.destroyed || request.raw.socket?.destroyed === true
+}
+
 function resolveMcpRouteSchema (
   defaultSchema: FastifySchema | undefined,
   context: MCPRouteSchemaContext,
@@ -879,6 +888,14 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
         return createError(message.id, INVALID_REQUEST, 'The access token expired')
       }
 
+      // Gone before the close listener below exists (while a token was being
+      // validated, say): its close event will not fire again, so a subscribe
+      // handler that waits for its signal would hold the slot forever.
+      if (clientGone(request, reply)) {
+        reply.code(204)
+        return undefined
+      }
+
       // Computed before any subscribe handler runs, so nothing can throw
       // between accepting URIs and the stream that releases them.
       const deadline = listenDeadline(authContext, request)
@@ -939,9 +956,7 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
     })
     // A client that went away while hooks ran (token validation, say) closed
     // the connection before the listener above existed.
-    // (The request stream itself is destroyed once its body is read, so it
-    // cannot tell; the socket and the response can.)
-    if (reply.raw.destroyed || request.raw.socket?.destroyed === true) cancelled.abort(new Error('client disconnected'))
+    if (clientGone(request, reply)) cancelled.abort(new Error('client disconnected'))
 
     // Progress and log notifications ride the response stream, so only open
     // one when the client asked for them and can read it.
@@ -998,7 +1013,7 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
       response = createError(message.id, INTERNAL_ERROR, 'Internal server error')
     }
 
-    // Serialize here, once: a result a handler built with a BigInt or a cycle
+    // Serialize here first: a result a handler built with a BigInt or a cycle
     // must still answer this id, and must not fail after a stream has opened.
     let serialized: string
     try {
@@ -1018,9 +1033,9 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
       return response
     }
 
-    // The response object is still returned so telemetry can read its outcome;
-    // the serializer reuses the string instead of encoding it a second time.
-    reply.type('application/json').code(statusForResponse(response)).serializer(() => serialized)
+    // Fastify encodes the response again rather than reusing the string, so
+    // that `preSerialization` hooks and a response schema still apply.
+    reply.type('application/json').code(statusForResponse(response))
     return response
   }
 
@@ -1176,18 +1191,17 @@ const mcpPubSubRoutesPlugin: FastifyPluginAsync<MCPPubSubRoutesOptions> = async 
         signal: stdioRequestSignal(request)
       })
       if (response) {
-        // Serialized here, once: a result a handler built with a BigInt or a
-        // cycle must still answer its id with a JSON-RPC error.
-        let serialized: string
+        // Tried here first: a result a handler built with a BigInt or a cycle
+        // must still answer its id with a JSON-RPC error. Fastify then encodes
+        // it itself, so `preSerialization` hooks and a response schema apply.
         let answered: typeof response = response
         try {
-          serialized = JSON.stringify(response)
+          JSON.stringify(response)
         } catch (error) {
           request.log.error({ err: error }, 'MCP response could not be serialized')
           answered = createError(response.id ?? null, INTERNAL_ERROR, 'Internal server error')
-          serialized = JSON.stringify(answered)
         }
-        reply.type('application/json; charset=utf-8').serializer(() => serialized)
+        reply.type('application/json; charset=utf-8')
         return answered
       } else {
         reply.code(202)
